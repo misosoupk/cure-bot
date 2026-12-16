@@ -91,6 +91,18 @@ db.exec(`
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (sale_id) REFERENCES sales(id)
     );
+
+    CREATE TABLE IF NOT EXISTS seller_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        seller_id TEXT NOT NULL,
+        seller_tag TEXT NOT NULL,
+        method TEXT NOT NULL,
+        details TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(guild_id, seller_id, method)
+    );
 `);
 
 // SAFE DATABASE MIGRATIONS
@@ -388,6 +400,54 @@ function saveListingMessage(productId, sellerId, channelId, messageId) {
 }
 
 // ==========================================
+// SELLER PAYMENT INFORMATION
+// ==========================================
+
+function saveSellerPayment(data) {
+    if (!data.guildId || !data.sellerId || !data.method || !data.details) {
+        throw new Error('Missing seller payment information.');
+    }
+
+    db.prepare(`
+        INSERT INTO seller_payments (
+            guild_id, seller_id, seller_tag, method, details
+        )
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(guild_id, seller_id, method)
+        DO UPDATE SET
+            seller_tag = excluded.seller_tag,
+            details = excluded.details,
+            updated_at = CURRENT_TIMESTAMP
+    `).run(
+        data.guildId,
+        data.sellerId,
+        data.sellerTag,
+        data.method,
+        data.details.trim()
+    );
+
+    return true;
+}
+
+function getSellerPayments(guildId, sellerId) {
+    return db.prepare(`
+        SELECT method, details, updated_at
+        FROM seller_payments
+        WHERE guild_id = ? AND seller_id = ?
+        ORDER BY method ASC
+    `).all(guildId, sellerId);
+}
+
+function removeSellerPayment(guildId, sellerId, method) {
+    const result = db.prepare(`
+        DELETE FROM seller_payments
+        WHERE guild_id = ? AND seller_id = ? AND method = ?
+    `).run(guildId, sellerId, method);
+
+    return result.changes > 0;
+}
+
+// ==========================================
 // VIP SUBSCRIPTIONS
 // ==========================================
 
@@ -548,6 +608,9 @@ module.exports = {
     updateListing,
     deleteListing,
     saveListingMessage,
+    saveSellerPayment,
+    getSellerPayments,
+    removeSellerPayment,
     activateVipSubscription,
     getVipSubscription,
     getExpiredVipSubscriptions,

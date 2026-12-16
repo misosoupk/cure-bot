@@ -17,6 +17,7 @@ const ticketSystem = require('./utils/tickets');
 const storefront = require('./utils/storefront');
 const vip = require('./utils/vip');
 const reviews = require('./utils/reviews');
+const payments = require('./utils/payments');
 const database = require('./database/database');
 
 const fs = require('fs');
@@ -88,12 +89,13 @@ async function registerCommands(guild) {
     const allCommands = [
         ...staffCommands.map(command => command.toJSON()),
         ...storefront.storefrontCommands,
-        ...vip.vipCommands
+        ...vip.vipCommands,
+        ...payments.paymentCommands.map(command => command.toJSON())
     ];
 
     await guild.commands.set(allCommands);
 
-    console.log('Staff, seller, storefront, and VIP slash commands registered!');
+    console.log('Staff, seller, storefront, VIP, and payment slash commands registered!');
 }
 
 // STAFF AND SELLER COMMAND HANDLER
@@ -495,6 +497,13 @@ client.on(Events.InteractionCreate, async interaction => {
             const vipHandled = await vip.handleVipCommand(interaction);
 
             if (vipHandled) return;
+
+            const paymentHandled = await payments.handlePaymentCommand(
+                interaction,
+                client
+            );
+
+            if (paymentHandled) return;
 
             await storefront.handleStorefrontCommand(
                 interaction,
