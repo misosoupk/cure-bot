@@ -1,99 +1,100 @@
-﻿{
-    "guildId":  "1444863302965657773",
-    "branding":  {
-                     "name":  "Cure Leaks",
-                     "color":  "#FF1493",
-                     "symbol":  "?"
-                 },
-    "roles":  {
-                  "owner":  "1582594473802596423",
-                  "management":  "1582594515074813952",
-                  "staff":  "1582594559471390770",
-                  "seller":  "1582638932703715408",
-                  "admin":  "1582606133334515712",
-                  "vip":  "1582599418312396833",
-                  "vipManager": "1582593432139079841",
-                  "booster":  "1445279578816909513",
-                  "customer": "1582610907350171758",
-                  "dollz": "1582605485805404180"
-              },
-    "channels":  {
-                     "welcome":  "1582626823093886977",
-                     "roles":  "1582626881180540959",
-                     "ticketPanel":  "1582631480381800478",
-                     "store":  "1582631410664214699",
-                     "seller":  "1582640012409966713",
-                     "vipPurchase":  "1582631349708263585",
-                     "giveaways":  "1582628574391832658",
-                     "sellerLogs":  "1582639302914084894",
-                     "staffLogs":  "1582639432979320872",
-                     "reviews": "1582639780468891771",
-                     "rules":  "1445263824231075911"
-                 },
-    "tickets":  {
-                    "types":  {
-                                  "purchase":  {
-                                                   "label":  "Purchase",
-                                                   "category":  "PURCHASE TICKETS",
-                                                   "access":  [
-                                                                  "seller",
-                                                                  "staff",
-                                                                  "management",
-                                                                  "owner",
-                                                                  "admin"
-                                                              ]
-                                               },
-                                  "vip":  {
-                                              "label":  "VIP Management",
-                                              "category":  "VIP MANAGEMENT",
-                                              "access":  [
-                                                             "management",
-                                                             "owner",
-                                                             "admin"
-                                                         ]
-                                          },
-                                  "general":  {
-                                                  "label":  "General Questions",
-                                                  "category":  "GENERAL SUPPORT",
-                                                  "access":  [
-                                                                 "staff",
-                                                                 "management",
-                                                                 "owner",
-                                                                 "admin"
-                                                             ]
-                                              },
-                                  "sellerApplication":  {
-                                                            "label":  "Seller Application",
-                                                            "category":  "SELLER APPLICATIONS",
-                                                            "access":  [
-                                                                           "management",
-                                                                           "owner",
-                                                                           "admin"
-                                                                       ]
-                                                        },
-                                  "report":  {
-                                                 "label":  "Report a Problem",
-                                                 "category":  "REPORT A PROBLEM",
-                                                 "access":  [
-                                                                "management",
-                                                                "owner",
-                                                                "admin"
-                                                            ]
-                                             }
-                              }
-                },
-    "welcome":  {
-                    "bannerPath":  "assets/CURE.png"
-                },
-    "database":  {
-                     "path":  "database/cureleaks.sqlite"
-                 },
-    "vip":  {
-                "durationDays":  30
+﻿
+{
+    "guildId": "1444863302965657773",
+    "branding": {
+        "name": "Cure Leaks",
+        "color": "#FF1493",
+        "symbol": "?"
+    },
+    "roles": {
+        "owner": "1582594473802596423",
+        "management": "1582594515074813952",
+        "staff": "1582594559471390770",
+        "seller": "1582638932703715408",
+        "admin": "1582606133334515712",
+        "vip": "1582599418312396833",
+        "vipManager": "1582593432139079841",
+        "booster": "1445279578816909513",
+        "customer": "1582610907350171758",
+        "dollz": "1582605485805404180"
+    },
+    "channels": {
+        "welcome": "1582626823093886977",
+        "roles": "1582626881180540959",
+        "ticketPanel": "1582631480381800478",
+        "store": "1582631410664214699",
+        "seller": "1582640012409966713",
+        "vipPurchase": "1582631349708263585",
+        "giveaways": "1582628574391832658",
+        "sellerLogs": "1582639302914084894",
+        "staffLogs": "1582639432979320872",
+        "reviews": "1582639780468891771",
+        "rules": "1445263824231075911"
+    },
+    "tickets": {
+        "types": {
+            "purchase": {
+                "label": "Purchase",
+                "category": "PURCHASE TICKETS",
+                "access": [
+                    "seller",
+                    "staff",
+                    "management",
+                    "owner",
+                    "admin"
+                ]
             },
-    "sales":  {
-                  "sellerKeepsAllEarnings":  true,
-                  "commissionEnabled":  false,
-                  "refundsEnabled":  false
-              }
+            "vip": {
+                "label": "VIP Management",
+                "category": "VIP MANAGEMENT",
+                "access": [
+                    "management",
+                    "owner",
+                    "admin"
+                ]
+            },
+            "general": {
+                "label": "General Questions",
+                "category": "GENERAL SUPPORT",
+                "access": [
+                    "staff",
+                    "management",
+                    "owner",
+                    "admin"
+                ]
+            },
+            "sellerApplication": {
+                "label": "Seller Application",
+                "category": "SELLER APPLICATIONS",
+                "access": [
+                    "management",
+                    "owner",
+                    "admin"
+                ]
+            },
+            "report": {
+                "label": "Report a Problem",
+                "category": "REPORT A PROBLEM",
+                "access": [
+                    "management",
+                    "owner",
+                    "admin"
+                ]
+            }
+        }
+    },
+    "welcome": {
+        "bannerPath": "assets/CURE.png"
+    },
+    "database": {
+        "path": "persistent-data/cureleaks.sqlite"
+    },
+    "vip": {
+        "durationDays": 30
+    },
+    "sales": {
+        "sellerKeepsAllEarnings": true,
+        "commissionEnabled": false,
+        "refundsEnabled": false
+    }
 }

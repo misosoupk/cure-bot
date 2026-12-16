@@ -1,7 +1,12 @@
-﻿node_modules/
+﻿
+node_modules/
 .env
 database/*.sqlite
 database/*.sqlite-shm
 database/*.sqlite-wal
+persistent-data/*.sqlite
+persistent-data/*.sqlite-shm
+persistent-data/*.sqlite-wal
 *.log
 .DS_Store
+
