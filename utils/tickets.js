@@ -29,6 +29,15 @@ const MANAGEMENT_ROLES = [
     '1582606133334515712'
 ];
 
+// NEW CATEGORY IDS
+const TICKET_CATEGORY_IDS = {
+    purchase: '1582728775940964442',
+    vip: '1582728779061788752',
+    general: '1582728780193996873',
+    sellerApplication: '1582728782563778560',
+    report: '1582728783738445965'
+};
+
 function getAccessRoleIds(type) {
     return (type.access || [])
         .map(key => config.roles[key])
@@ -51,25 +60,33 @@ function getTicketDetails(channel) {
     return { ownerId, key, claimedBy };
 }
 
+function getCategoryId(key) {
+    return TICKET_CATEGORY_IDS[key];
+}
+
 
 // SET UP TICKET CATEGORIES AND PANEL
 async function setupTickets(client) {
     const guild = await client.guilds.fetch(config.guildId);
 
-    for (const [, type] of Object.entries(ticketTypes)) {
-        let category = guild.channels.cache.find(
-            channel =>
-                channel.type === ChannelType.GuildCategory &&
-                channel.name === type.category
-        );
+    for (const [key, type] of Object.entries(ticketTypes)) {
+        const categoryId = getCategoryId(key);
 
-        if (!category) {
-            await guild.channels.create({
-                name: type.category,
-                type: ChannelType.GuildCategory
-            });
+        if (!categoryId) {
+            console.error(`No category ID configured for ticket type: ${key}`);
+            continue;
+        }
 
-            console.log(`Created ticket category: ${type.category}`);
+        const category = await guild.channels.fetch(categoryId).catch(() => null);
+
+        if (!category || category.type !== ChannelType.GuildCategory) {
+            console.error(
+                `Ticket category missing or invalid: ${key} | ID: ${categoryId}`
+            );
+        } else {
+            console.log(
+                `Ticket category verified: ${type.label} | ${category.id}`
+            );
         }
     }
 
@@ -175,13 +192,13 @@ async function createTicket(interaction) {
         });
     }
 
-    const category = guild.channels.cache.find(
-        channel =>
-            channel.type === ChannelType.GuildCategory &&
-            channel.name === type.category
-    );
+    const categoryId = getCategoryId(key);
 
-    if (!category) {
+    const category = categoryId
+        ? await guild.channels.fetch(categoryId).catch(() => null)
+        : null;
+
+    if (!category || category.type !== ChannelType.GuildCategory) {
         return interaction.editReply({
             content: 'The ticket category could not be found. Please contact staff.'
         });
@@ -351,12 +368,13 @@ async function createProductPurchaseTicket(interaction, productId) {
         });
     }
 
-    const category = interaction.guild.channels.cache.find(channel =>
-        channel.type === ChannelType.GuildCategory &&
-        channel.name === type.category
-    );
+    const categoryId = getCategoryId('purchase');
 
-    if (!category) {
+    const category = categoryId
+        ? await interaction.guild.channels.fetch(categoryId).catch(() => null)
+        : null;
+
+    if (!category || category.type !== ChannelType.GuildCategory) {
         return interaction.editReply({
             content: 'The purchase ticket category could not be found. Please contact staff.'
         });
@@ -913,7 +931,7 @@ async function handleTicketButton(interaction) {
 
         const logsChannel = await interaction.guild.channels.fetch(
             config.channels.staffLogs
-        );
+        ).catch(() => null);
 
         if (logsChannel && logsChannel.isTextBased()) {
             await logsChannel.send({

@@ -5,7 +5,9 @@ const {
     ButtonBuilder,
     ButtonStyle,
     SlashCommandBuilder,
-    MessageFlags
+    MessageFlags,
+    ChannelType,
+    PermissionFlagsBits
 } = require('discord.js');
 
 const config = require('../config.json');
@@ -19,7 +21,7 @@ const APPROVAL_ROLES = [
     config.roles.management,
     config.roles.owner,
     config.roles.admin
-];
+].filter(Boolean);
 
 const VIP_MANAGER_ROLE = config.roles.vipManager;
 
@@ -62,8 +64,8 @@ function createVipPanel() {
         .setDescription(
             '**Become a VIP member!**\n\n' +
             'Unlock VIP access in Cure Leaks with a monthly subscription.\n\n' +
-            '**Subscription Price:** $15.00\n' +
-            '**Duration:** 30 Days\n' +
+            `**Subscription Price:** $${VIP_PRICE.toFixed(2)}\n` +
+            `**Duration:** ${VIP_DAYS} Days\n` +
             '**Renewal:** Available\n\n' +
             'Click the button below to open your private VIP purchase ticket. ' +
             'Your VIP role will be added after payment is confirmed by Management.'
@@ -73,19 +75,21 @@ function createVipPanel() {
     const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId('cure_vip_subscribe')
-            .setLabel('Subscribe for $15')
+            .setLabel(`Subscribe for $${VIP_PRICE}`)
             .setStyle(ButtonStyle.Primary)
     );
 
     return { embeds: [embed], components: [row] };
 }
 
+
+// CREATE VIP PURCHASE TICKET
 async function createVipTicket(interaction) {
     const guild = interaction.guild;
     const member = interaction.member;
 
     const existing = guild.channels.cache.find(channel =>
-        channel.type === 0 &&
+        channel.type === ChannelType.GuildText &&
         channel.topic?.includes(`vip-owner:${member.id}`) &&
         channel.topic?.includes('vip-subscription:pending')
     );
@@ -97,10 +101,12 @@ async function createVipTicket(interaction) {
         });
     }
 
-    const categoryId = '1582655062407385280';
+    // Uses the new VIP category ID from config.json.
+    const categoryId = config.tickets.types.vip.category;
+
     const category = await guild.channels.fetch(categoryId).catch(() => null);
 
-    if (!category || category.type !== 4) {
+    if (!category || category.type !== ChannelType.GuildCategory) {
         return interaction.reply({
             content: 'The VIP purchase category could not be found. Please contact Management.',
             flags: MessageFlags.Ephemeral
@@ -109,31 +115,46 @@ async function createVipTicket(interaction) {
 
     const permissionOverwrites = [
         {
-            id: guild.id,
-            deny: ['ViewChannel']
+            id: guild.roles.everyone.id,
+            deny: [PermissionFlagsBits.ViewChannel]
         },
         {
             id: member.id,
-            allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'AttachFiles']
+            allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory,
+                PermissionFlagsBits.AttachFiles
+            ]
         },
         {
             id: interaction.client.user.id,
-            allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'ManageChannels']
+            allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory,
+                PermissionFlagsBits.ManageChannels
+            ]
         }
     ];
 
     for (const roleId of APPROVAL_ROLES) {
-        if (roleId) {
-            permissionOverwrites.push({
-                id: roleId,
-                allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory']
-            });
-        }
+        permissionOverwrites.push({
+            id: roleId,
+            allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory
+            ]
+        });
     }
 
     const channel = await guild.channels.create({
-        name: `vip-${member.user.username}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 90),
-        type: 0,
+        name: `vip-${member.user.username}`
+            .toLowerCase()
+            .replace(/[^a-z0-9-]/g, '-')
+            .slice(0, 90),
+        type: ChannelType.GuildText,
         parent: category.id,
         topic: `vip-owner:${member.id};vip-subscription:pending`,
         permissionOverwrites
@@ -145,8 +166,8 @@ async function createVipTicket(interaction) {
         .setDescription(
             `Hello ${member}!\n\n` +
             '**Your VIP subscription details:**\n' +
-            'Price: **$15.00**\n' +
-            'Duration: **30 Days**\n\n' +
+            `Price: **$${VIP_PRICE.toFixed(2)}**\n` +
+            `Duration: **${VIP_DAYS} Days**\n\n` +
             'Please follow the payment instructions provided by Management. ' +
             'Your VIP role will be granted once your payment is confirmed.'
         )
@@ -172,6 +193,8 @@ async function createVipTicket(interaction) {
     });
 }
 
+
+// CONFIRM VIP PAYMENT
 async function confirmVipPayment(interaction) {
     if (!canApprovePayment(interaction.member)) {
         return interaction.reply({
@@ -227,14 +250,18 @@ async function confirmVipPayment(interaction) {
 
     const updatedSubscription = database.getVipSubscription(guild.id, userId);
 
+    const expirationTimestamp = Math.floor(
+        new Date(updatedSubscription.expires_at).getTime() / 1000
+    );
+
     const updatedEmbed = new EmbedBuilder()
         .setColor('#FF1493')
         .setTitle('VIP PAYMENT APPROVED')
         .setDescription(
             `VIP has been activated for ${member}!\n\n` +
             `**Approved By:** ${interaction.user}\n` +
-            `**Subscription Expires:** <t:${Math.floor(new Date(updatedSubscription.expires_at).getTime() / 1000)}:F>\n` +
-            '**Duration:** 30 Days\n\n' +
+            `**Subscription Expires:** <t:${expirationTimestamp}:F>\n` +
+            `**Duration:** ${VIP_DAYS} Days\n\n` +
             'Thank you for supporting Cure Leaks!'
         )
         .setFooter({ text: 'CURE LEAKS ⚡' });
@@ -255,8 +282,8 @@ async function confirmVipPayment(interaction) {
                 .setTitle('Your VIP Is Active! ⚡')
                 .setDescription(
                     `Your Cure Leaks VIP subscription has been activated!\n\n` +
-                    `**Expires:** <t:${Math.floor(new Date(updatedSubscription.expires_at).getTime() / 1000)}:F>\n` +
-                    '**Duration:** 30 Days'
+                    `**Expires:** <t:${expirationTimestamp}:F>\n` +
+                    `**Duration:** ${VIP_DAYS} Days`
                 )
                 .setFooter({ text: 'CURE LEAKS ⚡' })
         ]
@@ -267,6 +294,8 @@ async function confirmVipPayment(interaction) {
     );
 }
 
+
+// GIVE VIP / REMOVE VIP COMMANDS
 async function handleVipCommand(interaction) {
     if (!['givevip', 'removevip'].includes(interaction.commandName)) {
         return false;
@@ -291,7 +320,16 @@ async function handleVipCommand(interaction) {
     }
 
     if (interaction.commandName === 'givevip') {
-        await target.roles.add(config.roles.vip, 'VIP manually granted');
+        await target.roles.add(
+            config.roles.vip,
+            'VIP manually granted'
+        );
+
+        // Manual VIP grants also receive the Customer role.
+        const customerRoleAssigned = await reviews.giveCustomerRole(
+            interaction.guild,
+            target.id
+        );
 
         database.activateVipSubscription({
             guildId: interaction.guild.id,
@@ -306,16 +344,30 @@ async function handleVipCommand(interaction) {
             target.id
         );
 
+        const expirationTimestamp = Math.floor(
+            new Date(subscription.expires_at).getTime() / 1000
+        );
+
         await interaction.reply({
-            content: `VIP has been granted to ${target} for 30 days. Expires: <t:${Math.floor(new Date(subscription.expires_at).getTime() / 1000)}:F>`,
+            content:
+                `VIP has been granted to ${target} for ${VIP_DAYS} days.\n` +
+                `Expires: <t:${expirationTimestamp}:F>\n` +
+                `Customer role assigned: ${customerRoleAssigned ? 'Yes' : 'No'}.`,
             flags: MessageFlags.Ephemeral
         });
 
         return true;
     }
 
-    await target.roles.remove(config.roles.vip, 'VIP manually removed');
-    database.removeVipSubscription(interaction.guild.id, target.id);
+    await target.roles.remove(
+        config.roles.vip,
+        'VIP manually removed'
+    );
+
+    database.removeVipSubscription(
+        interaction.guild.id,
+        target.id
+    );
 
     await interaction.reply({
         content: `VIP has been removed from ${target}.`,
@@ -325,6 +377,8 @@ async function handleVipCommand(interaction) {
     return true;
 }
 
+
+// HANDLE VIP BUTTONS
 async function handleVipButton(interaction) {
     if (interaction.customId === 'cure_vip_subscribe') {
         await createVipTicket(interaction);
@@ -339,8 +393,12 @@ async function handleVipButton(interaction) {
     return false;
 }
 
+
+// PUBLISH VIP PANEL
 async function publishVipPanel(client) {
-    const channel = await client.channels.fetch(config.channels.vipPurchase).catch(() => null);
+    const channel = await client.channels.fetch(
+        config.channels.vipPurchase
+    ).catch(() => null);
 
     if (!channel || !channel.isTextBased()) {
         console.error('VIP purchase channel could not be found.');
@@ -355,7 +413,9 @@ async function publishVipPanel(client) {
 
     if (fs.existsSync(panelFile)) {
         try {
-            messageId = JSON.parse(fs.readFileSync(panelFile, 'utf8')).messageId;
+            messageId = JSON.parse(
+                fs.readFileSync(panelFile, 'utf8')
+            ).messageId;
         } catch {
             messageId = null;
         }
@@ -378,14 +438,20 @@ async function publishVipPanel(client) {
     );
 }
 
+
+// CHECK VIP EXPIRATIONS
 async function checkVipExpirations(client) {
     const expired = database.getExpiredVipSubscriptions();
 
     for (const subscription of expired) {
-        const guild = await client.guilds.fetch(subscription.guild_id).catch(() => null);
+        const guild = await client.guilds.fetch(
+            subscription.guild_id
+        ).catch(() => null);
 
         if (guild) {
-            const member = await guild.members.fetch(subscription.user_id).catch(() => null);
+            const member = await guild.members.fetch(
+                subscription.user_id
+            ).catch(() => null);
 
             if (member && member.roles.cache.has(config.roles.vip)) {
                 await member.roles.remove(
@@ -402,6 +468,7 @@ async function checkVipExpirations(client) {
         );
     }
 }
+
 
 module.exports = {
     vipCommands,

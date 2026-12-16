@@ -35,7 +35,7 @@
         "types": {
             "purchase": {
                 "label": "Purchase",
-                "category": "PURCHASE TICKETS",
+                "category": "1582728775940964442",
                 "access": [
                     "seller",
                     "staff",
@@ -46,7 +46,7 @@
             },
             "vip": {
                 "label": "VIP Management",
-                "category": "VIP MANAGEMENT",
+                "category": "1582728779061788752",
                 "access": [
                     "management",
                     "owner",
@@ -55,7 +55,7 @@
             },
             "general": {
                 "label": "General Questions",
-                "category": "GENERAL SUPPORT",
+                "category": "1582728780193996873",
                 "access": [
                     "staff",
                     "management",
@@ -65,7 +65,7 @@
             },
             "sellerApplication": {
                 "label": "Seller Application",
-                "category": "SELLER APPLICATIONS",
+                "category": "1582728782563778560",
                 "access": [
                     "management",
                     "owner",
@@ -74,7 +74,7 @@
             },
             "report": {
                 "label": "Report a Problem",
-                "category": "REPORT A PROBLEM",
+                "category": "1582728783738445965",
                 "access": [
                     "management",
                     "owner",
