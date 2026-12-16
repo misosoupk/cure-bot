@@ -1,0 +1,27 @@
+"types": [
+  {
+    "name": "Purchase",
+    "value": "purchase",
+    "access": ["seller", "staff", "management", "owner", "admin"]
+  },
+  {
+    "name": "VIP Management",
+    "value": "vip_management",
+    "access": ["management", "owner", "admin"]
+  },
+  {
+    "name": "General Questions",
+    "value": "general",
+    "access": ["staff", "management", "owner", "admin"]
+  },
+  {
+    "name": "Seller Application",
+    "value": "seller_application",
+    "access": ["management", "owner", "admin"]
+  },
+  {
+    "name": "Report a Problem",
+    "value": "report_problem",
+    "access": ["management", "owner", "admin"]
+  }
+]
