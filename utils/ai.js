@@ -35,6 +35,35 @@ const recentReplies = new Map();
 const processingChannels = new Set();
 const alertedChannels = new Map();
 
+const handoffTable = database.db;
+
+handoffTable.exec(`
+    CREATE TABLE IF NOT EXISTS ai_ticket_handoffs (
+        channel_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        handed_off_by TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+`);
+
+function getHandoff(channelId) {
+    return handoffTable.prepare(`
+        SELECT * FROM ai_ticket_handoffs
+        WHERE channel_id = ?
+    `).get(channelId) || null;
+}
+
+function setHandoff(channel, reason, userId = null) {
+    handoffTable.prepare(`
+        INSERT INTO ai_ticket_handoffs (
+            channel_id, guild_id, reason, handed_off_by
+        )
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(channel_id) DO NOTHING
+    `).run(channel.id, channel.guild.id, reason, userId);
+}
+
 const SYSTEM_PROMPT = `
 You are the official AI customer support assistant for Cure Leaks.
 
@@ -146,11 +175,7 @@ function getBusinessContext(ticket, guildId) {
         }
     }
 
-    // Only retrieve payment details for this ticket's seller.
-    if (
-        ticket.type === 'purchase' &&
-        ticket.sellerId
-    ) {
+    if (ticket.type === 'purchase' && ticket.sellerId) {
         try {
             const payments = database.getSellerPayments(
                 guildId,
@@ -158,14 +183,12 @@ function getBusinessContext(ticket, guildId) {
             );
 
             if (payments && payments.length) {
-                const safePayments = payments.map(payment => ({
-                    method: payment.method,
-                    details: payment.details
-                }));
-
                 facts.push(
                     'Payment methods for this ticket seller only: ' +
-                    JSON.stringify(safePayments)
+                    JSON.stringify(payments.map(payment => ({
+                        method: payment.method,
+                        details: payment.details
+                    })))
                 );
             }
         } catch (error) {
@@ -180,9 +203,6 @@ async function alertStaff(channel, level, reason) {
     const previousLevels = alertedChannels.get(channel.id) || new Set();
 
     if (previousLevels.has(level)) return;
-
-    previousLevels.add(level);
-    alertedChannels.set(channel.id, previousLevels);
 
     let roleIds = STAFF_ROLES;
 
@@ -208,13 +228,29 @@ async function alertStaff(channel, level, reason) {
                 users: level === 'owner' ? OWNER_IDS : []
             }
         });
+
+        previousLevels.add(level);
+        alertedChannels.set(channel.id, previousLevels);
     } catch (error) {
         console.error('AI staff alert failed:', error);
     }
 }
 
+async function notifyOwners(channel, reason) {
+    await channel.send({
+        content:
+            `🚨 **OWNER ATTENTION REQUIRED**\n` +
+            `${OWNER_IDS.map(id => `<@${id}>`).join(' ')}\n` +
+            `**Reason:** ${reason}\n` +
+            `AI has handed this ticket over and will remain silent.`,
+        allowedMentions: {
+            users: OWNER_IDS
+        }
+    });
+}
+
 async function greetTicket(channel) {
-    if (!isTicket(channel)) return;
+    if (!isTicket(channel) || getHandoff(channel.id)) return;
 
     try {
         await channel.send({
@@ -265,11 +301,101 @@ function getMessageHistory(messages, clientUserId) {
         });
 }
 
+function isRoleChangeRequest(content) {
+    const text = content.toLowerCase();
+
+    if (/\bwhat roles\b|\bwhich roles\b|\bavailable roles\b|\brole options\b/.test(text)) {
+        return false;
+    }
+
+    return (
+        /\b(role|roles)\b/.test(text) &&
+        /\b(give|assign|add|remove|change|switch|update|fix|restore|grant|revoke|missing|wrong|not showing|didn't get|did not get|take away)\b/.test(text)
+    ) || /\b(i need|i want|can i get|please give me)\b.{0,35}\b(role|roles)\b/.test(text);
+}
+
+function isPartnershipRequest(content) {
+    return /\b(partnership|partner application|become a partner|collab(?:oration)?|sponsor(?:ship)?)\b/i.test(content);
+}
+
+function isOwnerRequest(content) {
+    return /\b(speak to|talk to|contact|need|want|request)\b.{0,30}\b(owner|owners|woo|bizz)\b/i.test(content) ||
+        /\b(owner|owners)\b.{0,25}\b(please|now|help|ticket)\b/i.test(content);
+}
+
 async function handleMessage(message) {
     if (!message || message.author.bot) return;
     if (!message.guild || !isTicket(message.channel)) return;
 
     const channel = message.channel;
+
+    // Staff takeover is checked before the processing lock.
+    let member = message.member;
+
+    if (!member) {
+        member = await message.guild.members.fetch(message.author.id).catch(() => null);
+    }
+
+    const memberRoles = member?.roles?.cache;
+    const isStaff = memberRoles
+        ? STAFF_ROLES.some(roleId => memberRoles.has(roleId))
+        : false;
+
+    if (isStaff) {
+        setHandoff(channel, 'staff_takeover', message.author.id);
+        return;
+    }
+
+    // Permanent ticket handoff survives restarts.
+    if (getHandoff(channel.id)) return;
+
+    const content = message.content || '';
+
+    if (isPartnershipRequest(content)) {
+        setHandoff(channel, 'partnership_request', message.author.id);
+
+        await notifyOwners(
+            channel,
+            'A customer asked about a partnership, collaboration, or sponsorship.'
+        ).catch(console.error);
+
+        await channel.send(
+            '💗 Thank you for your interest! I’ve forwarded your partnership request directly to Woo and Bizz. They’ll take it from here.'
+        ).catch(console.error);
+
+        return;
+    }
+
+    if (isOwnerRequest(content)) {
+        setHandoff(channel, 'owner_request', message.author.id);
+
+        await notifyOwners(
+            channel,
+            'A customer requested direct assistance from an owner.'
+        ).catch(console.error);
+
+        await channel.send(
+            '💗 I’ve notified Woo and Bizz. One of the owners will take over from here.'
+        ).catch(console.error);
+
+        return;
+    }
+
+    if (isRoleChangeRequest(content)) {
+        setHandoff(channel, 'role_request', message.author.id);
+
+        await alertStaff(
+            channel,
+            'staff',
+            'A customer needs a Discord role assigned, changed, restored, or removed.'
+        );
+
+        await channel.send(
+            '💗 Role changes are handled by our Staff team. I’ve passed your request to them, and they’ll take it from here.'
+        ).catch(console.error);
+
+        return;
+    }
 
     if (processingChannels.has(channel.id)) return;
 
@@ -280,7 +406,6 @@ async function handleMessage(message) {
     processingChannels.add(channel.id);
 
     try {
-        // Payment screenshots require staff verification.
         const imageAttachments = [...message.attachments.values()].filter(
             attachment =>
                 (attachment.contentType &&
@@ -297,14 +422,9 @@ async function handleMessage(message) {
         await channel.sendTyping();
 
         const ticket = getTicketInfo(channel);
-        const businessContext = getBusinessContext(
-            ticket,
-            message.guild.id
-        );
+        const businessContext = getBusinessContext(ticket, message.guild.id);
 
-        const fetched = await channel.messages.fetch({
-            limit: 12
-        });
+        const fetched = await channel.messages.fetch({ limit: 12 });
 
         const history = getMessageHistory(
             fetched,
@@ -333,8 +453,10 @@ async function handleMessage(message) {
             max_tokens: 500
         });
 
-        let answer =
-            completion.choices[0]?.message?.content?.trim();
+        // A staff member may have taken over while AI was thinking.
+        if (getHandoff(channel.id)) return;
+
+        let answer = completion.choices[0]?.message?.content?.trim();
 
         if (!answer) {
             throw new Error('OpenAI returned an empty response.');
@@ -351,12 +473,14 @@ async function handleMessage(message) {
             answer = answer.replace(escalationMatch[0], '').trim();
         }
 
+        if (escalationLevel) {
+            setHandoff(channel, `ai_escalation_${escalationLevel}`, message.author.id);
+        }
+
         if (answer) {
             await channel.send({
                 content: answer,
-                allowedMentions: {
-                    parse: []
-                }
+                allowedMentions: { parse: [] }
             });
         }
 
@@ -373,15 +497,19 @@ async function handleMessage(message) {
     } catch (error) {
         console.error('Cure Leaks AI error:', error);
 
-        await channel.send(
-            'I’m having trouble responding right now. I’ve alerted the team so someone can help you. 💗'
-        ).catch(() => {});
+        if (!getHandoff(channel.id)) {
+            setHandoff(channel, 'ai_error', message.author.id);
 
-        await alertStaff(
-            channel,
-            'staff',
-            'AI support encountered an error or could not respond.'
-        );
+            await channel.send(
+                'I’m having trouble responding right now. I’ve alerted the team so someone can help you. 💗'
+            ).catch(() => {});
+
+            await alertStaff(
+                channel,
+                'staff',
+                'AI support encountered an error and handed this ticket over.'
+            );
+        }
     } finally {
         processingChannels.delete(channel.id);
     }

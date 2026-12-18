@@ -1,3 +1,4 @@
+
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
@@ -101,6 +102,14 @@ db.exec(`
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(guild_id, seller_id, method)
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_ticket_handoffs (
+        channel_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        handed_off_by TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
 `);
 
@@ -261,7 +270,9 @@ function getSalesLeaderboard() {
         GROUP BY seller_id, seller_tag
         ORDER BY gross_sales_cents DESC
     `).all();
-}// ==========================================
+}
+
+// ==========================================
 // PRODUCT STOREFRONT
 // ==========================================
 
@@ -459,7 +470,9 @@ function removeSellerPayment(guildId, sellerId, method) {
     `).run(guildId, sellerId, method);
 
     return result.changes > 0;
-}// ==========================================
+}
+
+// ==========================================
 // VIP SUBSCRIPTIONS
 // ==========================================
 
