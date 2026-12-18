@@ -13,3 +13,13 @@ persistent-data/*.sqlite-wal
 *.db
 *.db-shm
 *.db-wal
+# Local database and backups
+persistent-data/
+
+# Temporary restoration/publishing scripts
+publish-store.js
+restore-store.js
+
+# Local secrets
+.env.*
+!.env.example

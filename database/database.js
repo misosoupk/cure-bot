@@ -53,6 +53,7 @@ db.exec(`
         seller_tag TEXT NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
+        category TEXT,
         price_cents INTEGER NOT NULL,
         availability TEXT NOT NULL DEFAULT 'available',
         media_json TEXT NOT NULL DEFAULT '[]',
@@ -129,9 +130,11 @@ function ensureColumn(table, column, definition) {
 ensureColumn('sales', 'ticket_channel_id', 'TEXT');
 ensureColumn('sales', 'recorded_by_id', 'TEXT');
 ensureColumn('sales', 'recorded_by_tag', 'TEXT');
+
 ensureColumn('products', 'store_channel_id', 'TEXT');
 ensureColumn('products', 'store_message_id', 'TEXT');
 ensureColumn('products', 'stock_quantity', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('products', 'category', 'TEXT');
 
 // ==========================================
 // STAFF ACTIVITY
@@ -198,8 +201,6 @@ function logSale(data) {
             return { alreadySold: true, saleId: existing.id };
         }
 
-        // Only product purchases reduce listing stock.
-        // The stock update and sale record share one transaction.
         if (data.productId !== undefined && data.productId !== null) {
             const stockUpdate = db.prepare(`
                 UPDATE products
@@ -338,17 +339,18 @@ function createListing(data) {
     const result = db.prepare(`
         INSERT INTO products (
             guild_id, seller_id, seller_tag,
-            name, description, price_cents,
+            name, description, category, price_cents,
             availability, media_json, store_channel_id,
             stock_quantity
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         data.guildId,
         data.sellerId,
         data.sellerTag,
         data.name.trim(),
         data.description || '',
+        data.category || 'Other',
         data.priceCents,
         availability,
         JSON.stringify(data.media || []),
@@ -414,6 +416,7 @@ function updateListing(data) {
     const allowedFields = {
         name: 'name',
         description: 'description',
+        category: 'category',
         priceCents: 'price_cents',
         availability: 'availability',
         media: 'media_json',
@@ -444,7 +447,6 @@ function updateListing(data) {
         );
     }
 
-    // Explicitly mark a listing unavailable when stock reaches zero.
     if (
         Object.prototype.hasOwnProperty.call(data, 'stockQuantity') &&
         data.stockQuantity === 0

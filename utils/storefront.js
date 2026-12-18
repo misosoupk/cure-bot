@@ -30,6 +30,15 @@ const STOREFRONT_CHOICES = [
     { name: 'Shop', value: 'shop' }
 ];
 
+const CATEGORY_CHOICES = [
+    { name: 'Discord Services', value: 'Discord Services' },
+    { name: 'Graphics & Designs', value: 'Graphics & Designs' },
+    { name: 'FiveM & Gaming', value: 'FiveM & Gaming' },
+    { name: 'Custom Bundles', value: 'Custom Bundles' },
+    { name: 'VIP Memberships', value: 'VIP Memberships' },
+    { name: 'Other', value: 'Other' }
+];
+
 function getStorefrontChannelId(storefront) {
     return storefront === 'shop'
         ? config.channels.shop
@@ -67,6 +76,12 @@ const storefrontCommands = [
                 .setDescription('Describe your product.')
                 .setRequired(true)
                 .setMaxLength(1000)
+        )
+        .addStringOption(option =>
+            option.setName('category')
+                .setDescription('Choose your product category.')
+                .setRequired(true)
+                .addChoices(...CATEGORY_CHOICES)
         )
         .addStringOption(option =>
             option.setName('availability')
@@ -127,6 +142,12 @@ const storefrontCommands = [
                 .setDescription('New product description.')
                 .setRequired(false)
                 .setMaxLength(1000)
+        )
+        .addStringOption(option =>
+            option.setName('category')
+                .setDescription('New product category.')
+                .setRequired(false)
+                .addChoices(...CATEGORY_CHOICES)
         )
         .addStringOption(option =>
             option.setName('availability')
@@ -301,10 +322,15 @@ function buildListingEmbed(listing, sellerName) {
     const availability = getEffectiveAvailability(listing);
 
     const embed = new EmbedBuilder()
-        .setColor('#FF1493')
+        .setColor('#00E5FF')
         .setTitle(`⚡ ${listing.name}`)
         .setDescription(listing.description || 'No description provided.')
         .addFields(
+            {
+                name: 'Category',
+                value: listing.category || 'Other',
+                inline: true
+            },
             {
                 name: 'Price',
                 value: money(listing.price_cents),
@@ -381,12 +407,9 @@ function buildPurchaseRow(productId, listing) {
 /**
  * Publishes a listing or edits its existing Discord message.
  *
- * Important:
- * - Existing messages are edited instead of reposted.
- * - A replacement is only posted if Discord confirms the old message
- *   no longer exists.
- * - Permission and network errors are surfaced instead of silently
- *   creating duplicate storefront messages.
+ * Existing messages are edited instead of reposted.
+ * A replacement is only posted if Discord confirms the old message
+ * no longer exists.
  */
 async function publishListing(client, listing) {
     if (!listing) {
@@ -430,8 +453,6 @@ async function publishListing(client, listing) {
 
             return oldMessage;
         } catch (error) {
-            // Discord error 10008 means the original message was deleted.
-            // Only that situation should create a replacement message.
             if (Number(error.code) !== 10008) {
                 console.error(
                     `Could not edit existing listing #${productId}:`,
@@ -461,7 +482,6 @@ async function publishListing(client, listing) {
 
 /**
  * Accepts either a listing object or a product ID.
- * This supports both storefront commands and the ticket sale workflow.
  */
 async function refreshListing(client, listingOrProductId) {
     let listing;
@@ -529,6 +549,7 @@ async function handleSell(interaction, client) {
     const name = interaction.options.getString('name');
     const price = interaction.options.getNumber('price');
     const description = interaction.options.getString('description');
+    const category = interaction.options.getString('category');
     const availability = interaction.options.getString('availability');
     const stockQuantity = interaction.options.getInteger('stock');
 
@@ -546,6 +567,7 @@ async function handleSell(interaction, client) {
             sellerTag: interaction.user.tag,
             name,
             description,
+            category,
             priceCents: Math.round(price * 100),
             availability,
             stockQuantity,
@@ -561,6 +583,7 @@ async function handleSell(interaction, client) {
             content:
                 `Your listing **${name}** has been posted in <#${channelId}>.\n` +
                 `Storefront: **${storefrontChoice === 'shop' ? 'Shop' : 'Store'}**\n` +
+                `Category: **${category}**\n` +
                 `Listing ID: **${productId}**\n` +
                 `Stock: **${stockQuantity}**`,
             flags: MessageFlags.Ephemeral
@@ -609,6 +632,8 @@ async function handleEditListing(interaction, client) {
     const name = interaction.options.getString('name') ?? listing.name;
     const description =
         interaction.options.getString('description') ?? listing.description;
+    const category =
+        interaction.options.getString('category') ?? listing.category ?? 'Other';
     const price =
         interaction.options.getNumber('price') ?? listing.price_cents / 100;
     const requestedAvailability =
@@ -626,6 +651,7 @@ async function handleEditListing(interaction, client) {
         sellerId: listing.seller_id,
         name,
         description,
+        category,
         priceCents: Math.round(price * 100),
         availability,
         media,
@@ -646,6 +672,7 @@ async function handleEditListing(interaction, client) {
         return interaction.reply({
             content:
                 `Listing **#${productId}** has been updated.\n` +
+                `Category: **${updated.category || 'Other'}**\n` +
                 `Stock: **${getStock(updated)}**\n` +
                 `Availability: **${statusLabel(getEffectiveAvailability(updated))}**`,
             flags: MessageFlags.Ephemeral
@@ -737,13 +764,7 @@ async function handleAvailability(interaction, client) {
         database.updateListing({
             productId,
             sellerId: listing.seller_id,
-            name: listing.name,
-            description: listing.description,
-            priceCents: listing.price_cents,
-            availability,
-            media: listing.media,
-            storeChannelId: listing.store_channel_id,
-            storeMessageId: listing.store_message_id
+            availability
         });
 
         const updated = database.getListing(productId);
@@ -785,13 +806,18 @@ async function handleListings(interaction, ownOnly = false) {
 
     const embeds = listings.slice(0, 10).map(listing =>
         new EmbedBuilder()
-            .setColor('#FF1495')
+            .setColor('#00E5FF')
             .setTitle(`⚡ ${listing.name}`)
             .setDescription(listing.description || 'No description provided.')
             .addFields(
                 {
                     name: 'Listing ID',
                     value: String(getProductId(listing)),
+                    inline: true
+                },
+                {
+                    name: 'Category',
+                    value: listing.category || 'Other',
                     inline: true
                 },
                 {
