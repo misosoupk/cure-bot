@@ -19,6 +19,8 @@ const path = require('path');
 const config = require('../config.json');
 const database = require('../database/database');
 const reviews = require('./reviews');
+const ai = require('./ai');
+const sellerResponse = require('./seller-response');
 
 const panelFile = path.join(__dirname, '..', 'ticket-panel-message.json');
 const ticketTypes = config.tickets.types;
@@ -29,7 +31,6 @@ const MANAGEMENT_ROLES = [
     '1582606133334515712'
 ];
 
-// NEW CATEGORY IDS
 const TICKET_CATEGORY_IDS = {
     purchase: '1582728775940964442',
     vip: '1582728779061788752',
@@ -303,6 +304,10 @@ async function createTicket(interaction) {
         ]
     });
 
+    await ai.greetTicket(channel).catch(error => {
+        console.error('AI regular ticket greeting failed:', error);
+    });
+
     await interaction.editReply({
         content: `Your ticket has been created: ${channel}`
     });
@@ -502,6 +507,14 @@ async function createProductPurchaseTicket(interaction, productId) {
         }
     });
 
+    // START THE SELLER'S FIVE-MINUTE RESPONSE TIMER
+    sellerResponse.startTimer(channel, seller.id);
+
+    // AUTOMATIC AI GREETING
+    await ai.greetTicket(channel).catch(error => {
+        console.error('AI purchase ticket greeting failed:', error);
+    });
+
     await interaction.editReply({
         content: `Your purchase ticket is ready: ${channel}`
     });
@@ -690,6 +703,9 @@ async function submitSale(interaction) {
             content: 'This ticket has already been recorded as sold.'
         });
     }
+
+    // STOP SELLER RESPONSE ESCALATION AFTER COMPLETED SALE
+    sellerResponse.clearTimer(channel.id);
 
     const amount = (amountCents / 100).toFixed(2);
 
@@ -947,6 +963,8 @@ async function handleTicketButton(interaction) {
         await interaction.editReply(
             'Ticket closed. Transcript saved to staff logs.'
         );
+
+        sellerResponse.clearTimer(channel.id);
 
         await channel.delete('Ticket closed');
     }

@@ -1,4 +1,4 @@
-﻿
+
 require('dotenv').config();
 
 const {
@@ -19,6 +19,8 @@ const vip = require('./utils/vip');
 const reviews = require('./utils/reviews');
 const payments = require('./utils/payments');
 const database = require('./database/database');
+const ai = require('./utils/ai');
+const sellerResponse = require('./utils/seller-response');
 
 const fs = require('fs');
 const path = require('path');
@@ -27,7 +29,9 @@ const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMembers,
-        GatewayIntentBits.GuildMessageReactions
+        GatewayIntentBits.GuildMessageReactions,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent
     ],
     partials: [
         Partials.Message,
@@ -41,9 +45,9 @@ const rulesMessageFile = path.join(__dirname, 'rules-message.json');
 
 // STAFF COMMAND PERMISSIONS
 const managementRoles = [
-    '1582594473802596423', // Owner
-    '1582594515074813952', // Management
-    '1582606133334515712'  // Admin
+    '1582594473802596423',
+    '1582594515074813952',
+    '1582606133334515712'
 ];
 
 // STAFF AND SELLER SLASH COMMANDS
@@ -60,7 +64,7 @@ const staffCommands = [
 
     new SlashCommandBuilder()
         .setName('staffhistory')
-        .setDescription('View a staff member’s activity history.')
+        .setDescription('View a staff member s activity history.')
         .addUserOption(option =>
             option
                 .setName('member')
@@ -128,7 +132,7 @@ async function handleStaffCommand(interaction) {
 
         const embed = new EmbedBuilder()
             .setColor('#FF1493')
-            .setTitle('⚡ CURE LEAKS | SELLER STATISTICS')
+            .setTitle('? CURE LEAKS | SELLER STATISTICS')
             .setDescription(
                 `Personal sales report for **${interaction.user.tag}**`
             )
@@ -160,7 +164,7 @@ async function handleStaffCommand(interaction) {
                 }
             )
             .setThumbnail(interaction.user.displayAvatarURL())
-            .setFooter({ text: 'CURE LEAKS ⚡' })
+            .setFooter({ text: 'CURE LEAKS ?' })
             .setTimestamp();
 
         return interaction.reply({
@@ -194,7 +198,7 @@ async function handleStaffCommand(interaction) {
 
         const embed = new EmbedBuilder()
             .setColor('#FF1493')
-            .setTitle('⚡ CURE LEAKS | STAFF STATISTICS')
+            .setTitle('? CURE LEAKS | STAFF STATISTICS')
             .setDescription(`Activity report for **${selectedUser.tag}**`)
             .addFields(
                 {
@@ -214,7 +218,7 @@ async function handleStaffCommand(interaction) {
                 }
             )
             .setThumbnail(selectedUser.displayAvatarURL())
-            .setFooter({ text: 'CURE LEAKS ⚡' })
+            .setFooter({ text: 'CURE LEAKS ?' })
             .setTimestamp();
 
         return interaction.reply({
@@ -237,26 +241,26 @@ async function handleStaffCommand(interaction) {
         const entries = history.slice(0, 15).map(item => {
             const action =
                 item.action === 'ticket_claimed'
-                    ? '🙋 Claimed'
+                    ? '?? Claimed'
                     : item.action === 'ticket_closed'
-                        ? '🔒 Closed'
+                        ? '?? Closed'
                         : item.action === 'sale_recorded'
-                            ? '💰 Sale Recorded'
+                            ? '?? Sale Recorded'
                             : item.action;
 
-            return `**${action}** — \`${item.ticket_name || 'Unknown ticket'}\`\n` +
+            return `**${action}**   \`${item.ticket_name || 'Unknown ticket'}\`\n` +
                 `<t:${Math.floor(new Date(item.created_at + ' UTC').getTime() / 1000)}:f>`;
         });
 
         const embed = new EmbedBuilder()
             .setColor('#FF1493')
-            .setTitle('⚡ CURE LEAKS | STAFF HISTORY')
+            .setTitle('? CURE LEAKS | STAFF HISTORY')
             .setDescription(
                 `Activity history for **${selectedUser.tag}**\n\n` +
                 entries.join('\n\n')
             )
             .setFooter({
-                text: 'Showing up to 15 recent actions • CURE LEAKS ⚡'
+                text: 'Showing up to 15 recent actions   CURE LEAKS ?'
             })
             .setTimestamp();
 
@@ -287,14 +291,14 @@ async function handleStaffCommand(interaction) {
         }
 
         const leaderboard = results.map((staff, index) => {
-            return `**${index + 1}.** ${staff.staff_tag} — **${staff.total_actions} actions**`;
+            return `**${index + 1}.** ${staff.staff_tag}   **${staff.total_actions} actions**`;
         });
 
         const embed = new EmbedBuilder()
             .setColor('#FF1493')
-            .setTitle('⚡ CURE LEAKS | STAFF LEADERBOARD')
+            .setTitle('? CURE LEAKS | STAFF LEADERBOARD')
             .setDescription(leaderboard.join('\n\n'))
-            .setFooter({ text: 'CURE LEAKS ⚡' })
+            .setFooter({ text: 'CURE LEAKS ?' })
             .setTimestamp();
 
         return interaction.reply({
@@ -311,7 +315,6 @@ client.once(Events.ClientReady, async (readyClient) => {
     try {
         const guild = await client.guilds.fetch(config.guildId);
 
-        // REGISTER ALL SLASH COMMANDS
         await registerCommands(guild);
 
         // DOLLZ REACTION ROLE PANEL
@@ -340,9 +343,9 @@ client.once(Events.ClientReady, async (readyClient) => {
                 panelMessage = await rolesChannel.send({
                     embeds: [{
                         color: 0xFF1493,
-                        title: '⚡ CURE LEAKS | GET YOUR ROLE',
+                        title: '? CURE LEAKS | GET YOUR ROLE',
                         description:
-                            'React below with ♀️ to receive the **Dollz** role!\n\n' +
+                            'React below with ?? to receive the **Dollz** role!\n\n' +
                             'Remove your reaction to remove the role.'
                     }]
                 });
@@ -352,7 +355,7 @@ client.once(Events.ClientReady, async (readyClient) => {
                     JSON.stringify({ messageId: panelMessage.id }, null, 2)
                 );
 
-                await panelMessage.react('♀️');
+                await panelMessage.react('??');
                 console.log('Dollz reaction-role panel created!');
             } else {
                 console.log('Existing Dollz reaction-role panel found!');
@@ -389,7 +392,7 @@ client.once(Events.ClientReady, async (readyClient) => {
                 if (!rulesMessage) {
                     const rulesEmbed = new EmbedBuilder()
                         .setColor('#FF1493')
-                        .setTitle('⚡ CURE LEAKS | SERVER RULES')
+                        .setTitle('? CURE LEAKS | SERVER RULES')
                         .setDescription(
                             '**1. RESPECT EVERYONE**\n' +
                             'Treat everyone respectfully. Harassment, bullying, discrimination, threats, and unnecessary drama are not allowed.\n\n' +
@@ -404,10 +407,10 @@ client.once(Events.ClientReady, async (readyClient) => {
                             'Fake payments, misleading listings, impersonation, and fraudulent activity are strictly prohibited.\n\n' +
 
                             '**5. STORE PURCHASES**\n' +
-                            '• Review the listing and description before purchasing.\n' +
-                            '• Confirm product details with the seller before sending payment.\n' +
-                            '• Only purchase through authorized Cure Leaks sellers.\n' +
-                            '• Follow the seller’s provided payment instructions.\n\n' +
+                            '  Review the listing and description before purchasing.\n' +
+                            '  Confirm product details with the seller before sending payment.\n' +
+                            '  Only purchase through authorized Cure Leaks sellers.\n' +
+                            '  Follow the seller s provided payment instructions.\n\n' +
 
                             '**6. NO REFUNDS**\n' +
                             '**ALL SALES ARE FINAL. NO REFUNDS OR REFUND REQUESTS.**\n' +
@@ -425,7 +428,7 @@ client.once(Events.ClientReady, async (readyClient) => {
                             '**10. PRIVACY & CONTENT**\n' +
                             'Do not expose personal information or redistribute private content without authorization.'
                         )
-                        .setFooter({ text: 'CURE LEAKS ⚡' })
+                        .setFooter({ text: 'CURE LEAKS ?' })
                         .setTimestamp();
 
                     rulesMessage = await rulesChannel.send({
@@ -478,17 +481,26 @@ ticketSystem.registerTicketInteractions(client);
 // REGISTER REVIEW / VOUCH INTERACTIONS
 reviews.registerReviewInteractions(client);
 
+// AI AND SELLER RESPONSE MESSAGE LISTENER
+client.on(Events.MessageCreate, message => {
+    sellerResponse.handleMessage(message).catch(error => {
+        console.error('Seller response handler error:', error);
+    });
+
+    ai.handleMessage(message).catch(error => {
+        console.error('AI message handler error:', error);
+    });
+});
+
 // ALL INTERACTIONS
 client.on(Events.InteractionCreate, async interaction => {
     try {
-        // VIP BUTTONS
         if (interaction.isButton()) {
             const handled = await vip.handleVipButton(interaction);
 
             if (handled) return;
         }
 
-        // SLASH COMMANDS
         if (interaction.isChatInputCommand()) {
             await handleStaffCommand(interaction);
 
@@ -540,7 +552,7 @@ async function handleReaction(reaction, user, addRole) {
         if (reaction.partial) await reaction.fetch();
 
         if (reaction.message.channelId !== config.channels.roles) return;
-        if (reaction.emoji.name !== '♀️' && reaction.emoji.name !== '♀') return;
+        if (reaction.emoji.name !== '??' && reaction.emoji.name !== '?') return;
 
         const guild = reaction.message.guild;
         const member = await guild.members.fetch(user.id);
