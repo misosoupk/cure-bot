@@ -1,3 +1,4 @@
+
 const {
     SlashCommandBuilder,
     EmbedBuilder,
@@ -36,8 +37,7 @@ function getStorefrontChannelId(storefront) {
 }
 
 function getStorefrontName(channelId) {
-    if (channelId === config.channels.shop) return 'Shop';
-    return 'Store';
+    return channelId === config.channels.shop ? 'Shop' : 'Store';
 }
 
 const storefrontCommands = [
@@ -73,6 +73,12 @@ const storefrontCommands = [
                 .setDescription('Current product availability.')
                 .setRequired(true)
                 .addChoices(...STATUS_CHOICES)
+        )
+        .addIntegerOption(option =>
+            option.setName('stock')
+                .setDescription('How many units are available?')
+                .setRequired(true)
+                .setMinValue(1)
         )
         .addAttachmentOption(option =>
             option.setName('photo1')
@@ -127,6 +133,12 @@ const storefrontCommands = [
                 .setDescription('New availability.')
                 .setRequired(false)
                 .addChoices(...STATUS_CHOICES)
+        )
+        .addIntegerOption(option =>
+            option.setName('stock')
+                .setDescription('New stock quantity.')
+                .setRequired(false)
+                .setMinValue(0)
         )
         .addAttachmentOption(option =>
             option.setName('photo1')
@@ -197,12 +209,15 @@ const storefrontCommands = [
 ].map(command => command.toJSON());
 
 function isSeller(interaction) {
-    return interaction.member.roles.cache.has(SELLER_ROLE);
+    return Boolean(
+        SELLER_ROLE &&
+        interaction.member?.roles?.cache?.has(SELLER_ROLE)
+    );
 }
 
 function hasManagementAccess(interaction) {
     return MANAGEMENT_ROLES.some(roleId =>
-        interaction.member.roles.cache.has(roleId)
+        interaction.member?.roles?.cache?.has(roleId)
     );
 }
 
@@ -222,6 +237,16 @@ function money(cents) {
     })}`;
 }
 
+function getStock(listing) {
+    return Number(listing.stock_quantity ?? 0);
+}
+
+function getEffectiveAvailability(listing) {
+    return getStock(listing) <= 0
+        ? 'unavailable'
+        : listing.availability;
+}
+
 function statusLabel(status) {
     const labels = {
         available: '🟢 Available',
@@ -238,17 +263,17 @@ function collectMedia(interaction) {
     for (const name of ['photo1', 'photo2', 'photo3']) {
         const attachment = interaction.options.getAttachment(name);
 
-        if (attachment) {
-            if (!attachment.contentType?.startsWith('image/')) {
-                throw new Error(`${name} must be an image file.`);
-            }
+        if (!attachment) continue;
 
-            media.push({
-                type: 'image',
-                url: attachment.url,
-                name: attachment.name
-            });
+        if (!attachment.contentType?.startsWith('image/')) {
+            throw new Error(`${name} must be an image file.`);
         }
+
+        media.push({
+            type: 'image',
+            url: attachment.url,
+            name: attachment.name
+        });
     }
 
     const video = interaction.options.getAttachment('video');
@@ -272,6 +297,8 @@ function buildListingEmbed(listing, sellerName) {
     const media = Array.isArray(listing.media) ? listing.media : [];
     const firstImage = media.find(item => item.type === 'image');
     const videos = media.filter(item => item.type === 'video');
+    const stock = getStock(listing);
+    const availability = getEffectiveAvailability(listing);
 
     const embed = new EmbedBuilder()
         .setColor('#FF1493')
@@ -285,7 +312,12 @@ function buildListingEmbed(listing, sellerName) {
             },
             {
                 name: 'Availability',
-                value: statusLabel(listing.availability),
+                value: statusLabel(availability),
+                inline: true
+            },
+            {
+                name: 'Stock',
+                value: stock > 0 ? `${stock} available` : 'Out of stock',
                 inline: true
             },
             {
@@ -305,13 +337,17 @@ function buildListingEmbed(listing, sellerName) {
     if (videos.length) {
         embed.addFields({
             name: 'Product Video',
-            value: videos.map(item => `[▶ Watch video](${item.url})`).join('\n')
+            value: videos.map(item =>
+                `[▶ Watch video](${item.url})`
+            ).join('\n')
         });
     }
 
     const otherImages = media
         .filter(item => item.type === 'image' && item.url !== firstImage?.url)
-        .map((item, index) => `[Photo ${index + 2}](${item.url})`);
+        .map((item, index) =>
+            `[Photo ${index + 2}](${item.url})`
+        );
 
     if (otherImages.length) {
         embed.addFields({
@@ -321,57 +357,93 @@ function buildListingEmbed(listing, sellerName) {
     }
 
     return embed;
-}function buildPurchaseRow(productId, availability) {
+}
+
+function buildPurchaseRow(productId, listing) {
+    const unavailable = getEffectiveAvailability(listing) === 'unavailable';
+
     return new ActionRowBuilder().addComponents(
         new ButtonBuilder()
+            .setCustomId(`cure_store_inquire:${productId}`)
+            .setLabel('Inquire')
+            .setEmoji('💬')
+            .setStyle(ButtonStyle.Primary),
+
+        new ButtonBuilder()
             .setCustomId(`cure_store_purchase:${productId}`)
-            .setLabel(
-                availability === 'unavailable'
-                    ? 'Currently Unavailable'
-                    : 'Purchase'
-            )
+            .setLabel(unavailable ? 'Currently Unavailable' : 'Purchase')
             .setEmoji('🛍️')
-            .setStyle(
-                availability === 'unavailable'
-                    ? ButtonStyle.Secondary
-                    : ButtonStyle.Success
-            )
-            .setDisabled(availability === 'unavailable')
+            .setStyle(unavailable ? ButtonStyle.Secondary : ButtonStyle.Success)
+            .setDisabled(unavailable)
     );
 }
 
+/**
+ * Publishes a listing or edits its existing Discord message.
+ *
+ * Important:
+ * - Existing messages are edited instead of reposted.
+ * - A replacement is only posted if Discord confirms the old message
+ *   no longer exists.
+ * - Permission and network errors are surfaced instead of silently
+ *   creating duplicate storefront messages.
+ */
 async function publishListing(client, listing) {
+    if (!listing) {
+        throw new Error('A valid product listing is required.');
+    }
+
+    const productId = getProductId(listing);
     const channelId = listing.store_channel_id || config.channels.store;
+
+    if (!productId) {
+        throw new Error('The product listing ID is missing.');
+    }
+
     const channel = await client.channels.fetch(channelId);
 
-    if (!channel || !channel.isTextBased()) {
+    if (!channel || !channel.isTextBased() || !channel.messages) {
         throw new Error('The selected storefront channel could not be found.');
     }
 
     const seller = await client.users.fetch(listing.seller_id);
-    const productId = getProductId(listing);
 
     const payload = {
         embeds: [buildListingEmbed(listing, seller.tag)],
-        components: [
-            buildPurchaseRow(productId, listing.availability)
-        ]
+        components: [buildPurchaseRow(productId, listing)]
     };
 
-    if (listing.store_message_id && listing.store_channel_id) {
+    if (listing.store_message_id) {
         try {
-            const oldChannel = await client.channels.fetch(
-                listing.store_channel_id
-            );
+            const oldChannelId = listing.store_channel_id || channelId;
+            const oldChannel = await client.channels.fetch(oldChannelId);
+
+            if (!oldChannel || !oldChannel.messages) {
+                throw new Error('The original storefront channel is unavailable.');
+            }
 
             const oldMessage = await oldChannel.messages.fetch(
                 listing.store_message_id
             );
 
             await oldMessage.edit(payload);
+
             return oldMessage;
-        } catch {
-            // If the old listing message was deleted, create a replacement.
+        } catch (error) {
+            // Discord error 10008 means the original message was deleted.
+            // Only that situation should create a replacement message.
+            if (Number(error.code) !== 10008) {
+                console.error(
+                    `Could not edit existing listing #${productId}:`,
+                    error
+                );
+
+                throw error;
+            }
+
+            console.warn(
+                `Original message for listing #${productId} was deleted. Creating a replacement.`
+            );
         }
     }
 
@@ -385,6 +457,29 @@ async function publishListing(client, listing) {
     );
 
     return message;
+}
+
+/**
+ * Accepts either a listing object or a product ID.
+ * This supports both storefront commands and the ticket sale workflow.
+ */
+async function refreshListing(client, listingOrProductId) {
+    let listing;
+
+    if (
+        listingOrProductId &&
+        typeof listingOrProductId === 'object'
+    ) {
+        listing = listingOrProductId;
+    } else {
+        listing = database.getListing(Number(listingOrProductId));
+    }
+
+    if (!listing) {
+        throw new Error('The product listing could not be found.');
+    }
+
+    return publishListing(client, listing);
 }
 
 async function getListingOrReply(interaction, productId) {
@@ -410,8 +505,8 @@ async function handleSell(interaction, client) {
         });
     }
 
-    const storefront = interaction.options.getString('storefront');
-    const channelId = getStorefrontChannelId(storefront);
+    const storefrontChoice = interaction.options.getString('storefront');
+    const channelId = getStorefrontChannelId(storefrontChoice);
 
     if (!channelId) {
         return interaction.reply({
@@ -435,27 +530,49 @@ async function handleSell(interaction, client) {
     const price = interaction.options.getNumber('price');
     const description = interaction.options.getString('description');
     const availability = interaction.options.getString('availability');
+    const stockQuantity = interaction.options.getInteger('stock');
 
-    const productId = database.createListing({
-        guildId: interaction.guildId,
-        sellerId: interaction.user.id,
-        sellerTag: interaction.user.tag,
-        name,
-        description,
-        priceCents: Math.round(price * 100),
-        availability,
-        media,
-        storeChannelId: channelId
-    });
+    if (stockQuantity < 1) {
+        return interaction.reply({
+            content: 'Stock must be at least 1 when creating a listing.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
 
-    const listing = database.getListing(productId);
+    try {
+        const productId = database.createListing({
+            guildId: interaction.guildId,
+            sellerId: interaction.user.id,
+            sellerTag: interaction.user.tag,
+            name,
+            description,
+            priceCents: Math.round(price * 100),
+            availability,
+            stockQuantity,
+            media,
+            storeChannelId: channelId
+        });
 
-    await publishListing(client, listing);
+        const listing = database.getListing(productId);
 
-    return interaction.reply({
-        content: `Your listing **${name}** has been posted in <#${channelId}>.\nStorefront: **${storefront === 'shop' ? 'Shop' : 'Store'}**\nListing ID: **${productId}**`,
-        flags: MessageFlags.Ephemeral
-    });
+        await publishListing(client, listing);
+
+        return interaction.reply({
+            content:
+                `Your listing **${name}** has been posted in <#${channelId}>.\n` +
+                `Storefront: **${storefrontChoice === 'shop' ? 'Shop' : 'Store'}**\n` +
+                `Listing ID: **${productId}**\n` +
+                `Stock: **${stockQuantity}**`,
+            flags: MessageFlags.Ephemeral
+        });
+    } catch (error) {
+        console.error('Storefront create listing error:', error);
+
+        return interaction.reply({
+            content: 'There was a problem creating your listing. Please check the bot logs.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
 }
 
 async function handleEditListing(interaction, client) {
@@ -494,12 +611,17 @@ async function handleEditListing(interaction, client) {
         interaction.options.getString('description') ?? listing.description;
     const price =
         interaction.options.getNumber('price') ?? listing.price_cents / 100;
-    const availability =
-        interaction.options.getString('availability') ?? listing.availability;
+    const requestedAvailability =
+        interaction.options.getString('availability');
+    const stockQuantity = interaction.options.getInteger('stock');
 
     const media = newMedia.length ? newMedia : listing.media;
 
-    database.updateListing({
+    const availability = stockQuantity === 0
+        ? 'unavailable'
+        : (requestedAvailability ?? listing.availability);
+
+    const updateData = {
         productId,
         sellerId: listing.seller_id,
         name,
@@ -509,15 +631,33 @@ async function handleEditListing(interaction, client) {
         media,
         storeChannelId: listing.store_channel_id,
         storeMessageId: listing.store_message_id
-    });
+    };
 
-    const updated = database.getListing(productId);
-    await publishListing(client, updated);
+    if (stockQuantity !== null) {
+        updateData.stockQuantity = stockQuantity;
+    }
 
-    return interaction.reply({
-        content: `Listing **#${productId}** has been updated.`,
-        flags: MessageFlags.Ephemeral
-    });
+    try {
+        database.updateListing(updateData);
+
+        const updated = database.getListing(productId);
+        await publishListing(client, updated);
+
+        return interaction.reply({
+            content:
+                `Listing **#${productId}** has been updated.\n` +
+                `Stock: **${getStock(updated)}**\n` +
+                `Availability: **${statusLabel(getEffectiveAvailability(updated))}**`,
+            flags: MessageFlags.Ephemeral
+        });
+    } catch (error) {
+        console.error('Storefront edit listing error:', error);
+
+        return interaction.reply({
+            content: 'There was a problem updating this listing. Please check the bot logs.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
 }
 
 async function handleRemoveListing(interaction, client) {
@@ -551,8 +691,8 @@ async function handleRemoveListing(interaction, client) {
             );
 
             await message.delete();
-        } catch {
-            // The listing message may already have been deleted.
+        } catch (error) {
+            console.warn('Could not delete storefront message:', error);
         }
     }
 
@@ -586,32 +726,51 @@ async function handleAvailability(interaction, client) {
 
     const availability = interaction.options.getString('status');
 
-    database.updateListing({
-        productId,
-        sellerId: listing.seller_id,
-        name: listing.name,
-        description: listing.description,
-        priceCents: listing.price_cents,
-        availability,
-        media: listing.media,
-        storeChannelId: listing.store_channel_id,
-        storeMessageId: listing.store_message_id
-    });
+    if (availability !== 'unavailable' && getStock(listing) <= 0) {
+        return interaction.reply({
+            content: 'This listing has zero stock. Add stock with `/editlisting` before marking it available.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
 
-    const updated = database.getListing(productId);
-    await publishListing(client, updated);
+    try {
+        database.updateListing({
+            productId,
+            sellerId: listing.seller_id,
+            name: listing.name,
+            description: listing.description,
+            priceCents: listing.price_cents,
+            availability,
+            media: listing.media,
+            storeChannelId: listing.store_channel_id,
+            storeMessageId: listing.store_message_id
+        });
 
-    return interaction.reply({
-        content: `Listing **#${productId}** is now marked as **${availability}**.`,
-        flags: MessageFlags.Ephemeral
-    });
-}async function handleListings(interaction, client, ownOnly = false) {
-    const storefront = interaction.options.getString('storefront');
-    const channelId = storefront
-        ? getStorefrontChannelId(storefront)
+        const updated = database.getListing(productId);
+        await publishListing(client, updated);
+
+        return interaction.reply({
+            content: `Listing **#${productId}** is now marked as **${availability}**.`,
+            flags: MessageFlags.Ephemeral
+        });
+    } catch (error) {
+        console.error('Storefront availability error:', error);
+
+        return interaction.reply({
+            content: 'There was a problem updating availability.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
+}
+
+async function handleListings(interaction, ownOnly = false) {
+    const storefrontChoice = interaction.options.getString('storefront');
+
+    const channelId = storefrontChoice
+        ? getStorefrontChannelId(storefrontChoice)
         : null;
 
-    let listings = ownOnly
+    const listings = ownOnly
         ? database.getSellerListings(interaction.user.id, channelId)
         : database.getAllListings(interaction.guildId, channelId);
 
@@ -642,7 +801,14 @@ async function handleAvailability(interaction, client) {
                 },
                 {
                     name: 'Availability',
-                    value: statusLabel(listing.availability),
+                    value: statusLabel(getEffectiveAvailability(listing)),
+                    inline: true
+                },
+                {
+                    name: 'Stock',
+                    value: getStock(listing) > 0
+                        ? `${getStock(listing)} available`
+                        : 'Out of stock',
                     inline: true
                 },
                 {
@@ -674,7 +840,7 @@ async function handleStorefrontCommand(interaction, client) {
             return handleRemoveListing(interaction, client);
 
         case 'listings':
-            return handleListings(interaction, client, false);
+            return handleListings(interaction, false);
 
         case 'stock':
             if (!isSeller(interaction) && !hasManagementAccess(interaction)) {
@@ -684,7 +850,7 @@ async function handleStorefrontCommand(interaction, client) {
                 });
             }
 
-            return handleListings(interaction, client, true);
+            return handleListings(interaction, true);
 
         case 'availability':
             return handleAvailability(interaction, client);
@@ -696,5 +862,7 @@ async function handleStorefrontCommand(interaction, client) {
 
 module.exports = {
     storefrontCommands,
-    handleStorefrontCommand
+    handleStorefrontCommand,
+    refreshListing,
+    publishListing
 };

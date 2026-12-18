@@ -58,6 +58,7 @@ db.exec(`
         media_json TEXT NOT NULL DEFAULT '[]',
         store_channel_id TEXT,
         store_message_id TEXT,
+        stock_quantity INTEGER NOT NULL DEFAULT 0,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
@@ -113,7 +114,10 @@ db.exec(`
     );
 `);
 
+// ==========================================
 // SAFE DATABASE MIGRATIONS
+// ==========================================
+
 function ensureColumn(table, column, definition) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all();
 
@@ -127,8 +131,12 @@ ensureColumn('sales', 'recorded_by_id', 'TEXT');
 ensureColumn('sales', 'recorded_by_tag', 'TEXT');
 ensureColumn('products', 'store_channel_id', 'TEXT');
 ensureColumn('products', 'store_message_id', 'TEXT');
+ensureColumn('products', 'stock_quantity', 'INTEGER NOT NULL DEFAULT 0');
 
+// ==========================================
 // STAFF ACTIVITY
+// ==========================================
+
 const insertAction = db.prepare(`
     INSERT INTO staff_actions (
         guild_id, staff_id, staff_tag, action,
@@ -167,7 +175,10 @@ function getStaffHistory(staffId) {
     `).all(staffId);
 }
 
+// ==========================================
 // RECORD COMPLETED SALE
+// ==========================================
+
 function logSale(data) {
     if (!Number.isSafeInteger(data.amountCents) || data.amountCents <= 0) {
         throw new Error('Sale amount must be a positive number of cents.');
@@ -185,6 +196,27 @@ function logSale(data) {
 
         if (existing) {
             return { alreadySold: true, saleId: existing.id };
+        }
+
+        // Only product purchases reduce listing stock.
+        // The stock update and sale record share one transaction.
+        if (data.productId !== undefined && data.productId !== null) {
+            const stockUpdate = db.prepare(`
+                UPDATE products
+                SET
+                    stock_quantity = stock_quantity - 1,
+                    availability = CASE
+                        WHEN stock_quantity - 1 <= 0 THEN 'unavailable'
+                        ELSE availability
+                    END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                  AND stock_quantity > 0
+            `).run(data.productId);
+
+            if (stockUpdate.changes === 0) {
+                throw new Error('This product is out of stock. The sale was not recorded.');
+            }
         }
 
         const result = db.prepare(`
@@ -228,14 +260,18 @@ function logSale(data) {
 
         return {
             alreadySold: false,
-            saleId: Number(result.lastInsertRowid)
+            saleId: Number(result.lastInsertRowid),
+            productId: data.productId ?? null
         };
     });
 
     return record();
 }
 
+// ==========================================
 // SELLER STATISTICS
+// ==========================================
+
 function getSellerStats(sellerId) {
     return db.prepare(`
         SELECT
@@ -289,13 +325,24 @@ function createListing(data) {
         throw new Error('Product price must be a positive amount.');
     }
 
+    const stockQuantity = data.stockQuantity;
+
+    if (!Number.isSafeInteger(stockQuantity) || stockQuantity < 1) {
+        throw new Error('Initial stock must be a whole number of at least 1.');
+    }
+
+    const availability = stockQuantity === 0
+        ? 'unavailable'
+        : (data.availability || 'available');
+
     const result = db.prepare(`
         INSERT INTO products (
             guild_id, seller_id, seller_tag,
             name, description, price_cents,
-            availability, media_json, store_channel_id
+            availability, media_json, store_channel_id,
+            stock_quantity
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         data.guildId,
         data.sellerId,
@@ -303,9 +350,10 @@ function createListing(data) {
         data.name.trim(),
         data.description || '',
         data.priceCents,
-        data.availability || 'available',
+        availability,
         JSON.stringify(data.media || []),
-        data.storeChannelId || config.channels.store
+        data.storeChannelId || config.channels.store,
+        stockQuantity
     );
 
     return Number(result.lastInsertRowid);
@@ -370,8 +418,16 @@ function updateListing(data) {
         availability: 'availability',
         media: 'media_json',
         storeChannelId: 'store_channel_id',
-        storeMessageId: 'store_message_id'
+        storeMessageId: 'store_message_id',
+        stockQuantity: 'stock_quantity'
     };
+
+    if (
+        Object.prototype.hasOwnProperty.call(data, 'stockQuantity') &&
+        (!Number.isSafeInteger(data.stockQuantity) || data.stockQuantity < 0)
+    ) {
+        throw new Error('Stock must be a whole number of zero or greater.');
+    }
 
     const updates = [];
     const values = [];
@@ -386,6 +442,14 @@ function updateListing(data) {
                 ? JSON.stringify(data.media || [])
                 : data[key]
         );
+    }
+
+    // Explicitly mark a listing unavailable when stock reaches zero.
+    if (
+        Object.prototype.hasOwnProperty.call(data, 'stockQuantity') &&
+        data.stockQuantity === 0
+    ) {
+        updates.push("availability = 'unavailable'");
     }
 
     if (!updates.length) return false;
@@ -478,6 +542,7 @@ function removeSellerPayment(guildId, sellerId, method) {
 
 function activateVipSubscription(data) {
     const now = new Date();
+
     const existing = db.prepare(`
         SELECT * FROM vip_subscriptions
         WHERE guild_id = ? AND user_id = ?

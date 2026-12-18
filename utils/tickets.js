@@ -21,6 +21,7 @@ const database = require('../database/database');
 const reviews = require('./reviews');
 const ai = require('./ai');
 const sellerResponse = require('./seller-response');
+const storefront = require('./storefront');
 
 const panelFile = path.join(__dirname, '..', 'ticket-panel-message.json');
 const ticketTypes = config.tickets.types;
@@ -40,13 +41,13 @@ const TICKET_CATEGORY_IDS = {
 };
 
 function getAccessRoleIds(type) {
-    return (type.access || [])
+    return (type?.access || [])
         .map(key => config.roles[key])
         .filter(Boolean);
 }
 
 function hasRole(member, roleId) {
-    return Boolean(roleId && member.roles.cache.has(roleId));
+    return Boolean(roleId && member?.roles?.cache?.has(roleId));
 }
 
 function hasManagementAccess(member) {
@@ -57,12 +58,31 @@ function getTicketDetails(channel) {
     const ownerId = channel.topic?.match(/ticket-owner:(\d+)/)?.[1];
     const key = channel.topic?.match(/ticket-type:([^;]+)/)?.[1];
     const claimedBy = channel.topic?.match(/claimed-by:([^;]+)/)?.[1];
+    const productId = channel.topic?.match(/product-id:(\d+)/)?.[1];
+    const productSeller = channel.topic?.match(/product-seller:(\d+)/)?.[1];
 
-    return { ownerId, key, claimedBy };
+    return {
+        ownerId,
+        key,
+        claimedBy,
+        productId,
+        productSeller
+    };
 }
 
 function getCategoryId(key) {
     return TICKET_CATEGORY_IDS[key];
+}
+
+function cleanUsername(username) {
+    return username
+        .toLowerCase()
+        .replace(/[^a-z0-9-]/g, '-')
+        .slice(0, 20) || 'member';
+}
+
+function getStock(product) {
+    return Number(product.stock_quantity ?? 0);
 }
 
 
@@ -246,13 +266,8 @@ async function createTicket(interaction) {
         });
     }
 
-    const username = member.user.username
-        .toLowerCase()
-        .replace(/[^a-z0-9-]/g, '-')
-        .slice(0, 20);
-
     const channel = await guild.channels.create({
-        name: `${key}-${username}`,
+        name: `${key}-${cleanUsername(member.user.username)}`,
         type: ChannelType.GuildText,
         parent: category.id,
         topic: `ticket-owner:${member.id};ticket-type:${key};claimed-by:none`,
@@ -301,7 +316,11 @@ async function createTicket(interaction) {
         embeds: [embed],
         components: [
             new ActionRowBuilder().addComponents(buttons)
-        ]
+        ],
+        allowedMentions: {
+            users: [member.id],
+            roles: accessRoles
+        }
     });
 
     await ai.greetTicket(channel).catch(error => {
@@ -330,9 +349,12 @@ async function createProductPurchaseTicket(interaction, productId) {
         });
     }
 
-    if (!['available', 'limited'].includes(product.availability)) {
+    if (
+        !['available', 'limited'].includes(product.availability) ||
+        getStock(product) <= 0
+    ) {
         return interaction.editReply({
-            content: 'This product is currently unavailable.'
+            content: 'This product is currently unavailable or out of stock.'
         });
     }
 
@@ -423,20 +445,15 @@ async function createProductPurchaseTicket(interaction, productId) {
         }))
     ];
 
-    const username = buyer.user.username
-        .toLowerCase()
-        .replace(/[^a-z0-9-]/g, '-')
-        .slice(0, 20);
-
     const channel = await interaction.guild.channels.create({
-        name: `purchase-${username}`,
+        name: `purchase-${cleanUsername(buyer.user.username)}`,
         type: ChannelType.GuildText,
         parent: category.id,
         topic:
             `ticket-owner:${buyer.id};` +
             `ticket-type:purchase;` +
             `claimed-by:none;` +
-            `product-id:${product.id};` +
+            `product-id:${product.id ?? product.product_id};` +
             `product-seller:${seller.id}`,
         permissionOverwrites
     });
@@ -468,6 +485,11 @@ async function createProductPurchaseTicket(interaction, productId) {
                 inline: true
             },
             {
+                name: 'Available Stock',
+                value: String(getStock(product)),
+                inline: true
+            },
+            {
                 name: 'Description',
                 value: product.description || 'No description provided.',
                 inline: false
@@ -485,6 +507,7 @@ async function createProductPurchaseTicket(interaction, productId) {
         new ButtonBuilder()
             .setCustomId('cure_ticket_sold')
             .setLabel('Mark as Sold')
+            .setEmoji('💰')
             .setStyle(ButtonStyle.Success),
 
         new ButtonBuilder()
@@ -507,10 +530,8 @@ async function createProductPurchaseTicket(interaction, productId) {
         }
     });
 
-    // START THE SELLER'S FIVE-MINUTE RESPONSE TIMER
     sellerResponse.startTimer(channel, seller.id);
 
-    // AUTOMATIC AI GREETING
     await ai.greetTicket(channel).catch(error => {
         console.error('AI purchase ticket greeting failed:', error);
     });
@@ -521,6 +542,209 @@ async function createProductPurchaseTicket(interaction, productId) {
 
     console.log(
         `Product purchase ticket created: ${product.name} | Buyer: ${buyer.user.tag} | Seller: ${seller.user.tag}`
+    );
+}
+
+
+// CREATE PRODUCT INQUIRY TICKET
+async function createProductInquiryTicket(interaction, productId) {
+    await interaction.deferReply({
+        flags: MessageFlags.Ephemeral
+    });
+
+    const product = database.getListing(Number(productId));
+
+    if (!product || product.guild_id !== interaction.guild.id) {
+        return interaction.editReply({
+            content: 'That product listing could not be found.'
+        });
+    }
+
+    const buyer = await interaction.guild.members.fetch(interaction.user.id);
+
+    const seller = await interaction.guild.members.fetch(product.seller_id)
+        .catch(() => null);
+
+    if (!seller || !hasRole(seller, config.roles.seller)) {
+        return interaction.editReply({
+            content: 'This seller is no longer approved. Please contact staff.'
+        });
+    }
+
+    if (buyer.id === seller.id) {
+        return interaction.editReply({
+            content: 'You cannot inquire about your own listing.'
+        });
+    }
+
+    const existing = interaction.guild.channels.cache.find(channel =>
+        channel.type === ChannelType.GuildText &&
+        channel.topic?.includes(`ticket-owner:${buyer.id}`) &&
+        channel.topic?.includes(`ticket-type:general`) &&
+        channel.topic?.includes(`product-id:${product.id ?? product.product_id}`)
+    );
+
+    if (existing) {
+        return interaction.editReply({
+            content: `You already have an open inquiry for this listing: ${existing}`
+        });
+    }
+
+    const type = ticketTypes.general;
+
+    if (!type) {
+        return interaction.editReply({
+            content: 'General inquiry tickets are not configured.'
+        });
+    }
+
+    const categoryId = getCategoryId('general');
+
+    const category = categoryId
+        ? await interaction.guild.channels.fetch(categoryId).catch(() => null)
+        : null;
+
+    if (!category || category.type !== ChannelType.GuildCategory) {
+        return interaction.editReply({
+            content: 'The general ticket category could not be found. Please contact staff.'
+        });
+    }
+
+    const accessRoles = getAccessRoleIds(type);
+
+    const permissionOverwrites = [
+        {
+            id: interaction.guild.roles.everyone.id,
+            deny: [PermissionFlagsBits.ViewChannel]
+        },
+        ...[buyer.id, seller.id].map(id => ({
+            id,
+            allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory,
+                PermissionFlagsBits.AttachFiles,
+                PermissionFlagsBits.EmbedLinks
+            ]
+        })),
+        {
+            id: interaction.client.user.id,
+            allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory,
+                PermissionFlagsBits.ManageChannels,
+                PermissionFlagsBits.AttachFiles
+            ]
+        },
+        ...accessRoles.map(id => ({
+            id,
+            allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory,
+                PermissionFlagsBits.AttachFiles
+            ]
+        }))
+    ];
+
+    const productKey = product.id ?? product.product_id;
+
+    const channel = await interaction.guild.channels.create({
+        name: `inquire-${cleanUsername(buyer.user.username)}`,
+        type: ChannelType.GuildText,
+        parent: category.id,
+        topic:
+            `ticket-owner:${buyer.id};` +
+            `ticket-type:general;` +
+            `claimed-by:none;` +
+            `product-id:${productKey};` +
+            `product-seller:${seller.id}`,
+        permissionOverwrites
+    });
+
+    const price = (product.price_cents / 100).toFixed(2);
+
+    const embed = new EmbedBuilder()
+        .setColor('#FF1493')
+        .setTitle('⚡ CURE LEAKS | PRODUCT INQUIRY')
+        .setDescription(
+            `Welcome ${buyer}!\n\n` +
+            'Your inquiry ticket has been created. Ask any questions you have about this product here.\n\n' +
+            `The seller ${seller} has been notified and can assist you.`
+        )
+        .addFields(
+            {
+                name: 'Product',
+                value: product.name,
+                inline: true
+            },
+            {
+                name: 'Price',
+                value: `$${price}`,
+                inline: true
+            },
+            {
+                name: 'Seller',
+                value: `${seller}`,
+                inline: true
+            },
+            {
+                name: 'Availability',
+                value: getStock(product) > 0
+                    ? `${getStock(product)} available`
+                    : 'Currently out of stock',
+                inline: true
+            },
+            {
+                name: 'Description',
+                value: product.description || 'No description provided.',
+                inline: false
+            }
+        )
+        .setFooter({ text: 'CURE LEAKS ⚡' })
+        .setTimestamp();
+
+    const buttons = [
+        new ButtonBuilder()
+            .setCustomId('cure_ticket_claim')
+            .setLabel('Claim')
+            .setEmoji('🙋')
+            .setStyle(ButtonStyle.Primary),
+
+        new ButtonBuilder()
+            .setCustomId('cure_ticket_close')
+            .setLabel('Close Ticket')
+            .setEmoji('🔒')
+            .setStyle(ButtonStyle.Danger)
+    ];
+
+    await channel.send({
+        content:
+            `${buyer} ${seller} ` +
+            accessRoles.map(id => `<@&${id}>`).join(' '),
+        embeds: [embed],
+        components: [
+            new ActionRowBuilder().addComponents(buttons)
+        ],
+        allowedMentions: {
+            users: [buyer.id, seller.id],
+            roles: accessRoles
+        }
+    });
+
+    sellerResponse.startTimer(channel, seller.id);
+
+    await ai.greetTicket(channel).catch(error => {
+        console.error('AI product inquiry greeting failed:', error);
+    });
+
+    await interaction.editReply({
+        content: `Your product inquiry ticket is ready: ${channel}`
+    });
+
+    console.log(
+        `Product inquiry created: ${product.name} | Buyer: ${buyer.user.tag} | Seller: ${seller.user.tag}`
     );
 }
 
@@ -544,9 +768,10 @@ async function openSaleForm(interaction) {
         });
     }
 
-    const sellerMember = await interaction.guild.members.fetch(claimedBy);
+    const sellerMember = await interaction.guild.members.fetch(claimedBy)
+        .catch(() => null);
 
-    if (!hasRole(sellerMember, config.roles.seller)) {
+    if (!sellerMember || !hasRole(sellerMember, config.roles.seller)) {
         return interaction.reply({
             content: 'The person who claimed this ticket does not have the Seller role.',
             flags: MessageFlags.Ephemeral
@@ -617,7 +842,12 @@ async function openSaleForm(interaction) {
 // RECORD SALE AND POST PUBLIC EMBED
 async function submitSale(interaction) {
     const channel = interaction.channel;
-    const { ownerId, key, claimedBy } = getTicketDetails(channel);
+    const {
+        ownerId,
+        key,
+        claimedBy,
+        productId
+    } = getTicketDetails(channel);
 
     if (!ownerId || key !== 'purchase' || !claimedBy || claimedBy === 'none') {
         return interaction.reply({
@@ -626,9 +856,10 @@ async function submitSale(interaction) {
         });
     }
 
-    const sellerMember = await interaction.guild.members.fetch(claimedBy);
+    const sellerMember = await interaction.guild.members.fetch(claimedBy)
+        .catch(() => null);
 
-    if (!hasRole(sellerMember, config.roles.seller)) {
+    if (!sellerMember || !hasRole(sellerMember, config.roles.seller)) {
         return interaction.reply({
             content: 'The assigned seller does not have the Seller role.',
             flags: MessageFlags.Ephemeral
@@ -684,19 +915,32 @@ async function submitSale(interaction) {
 
     const buyer = await interaction.guild.members.fetch(ownerId);
 
-    const result = database.logSale({
-        guildId: interaction.guild.id,
-        sellerId: sellerMember.id,
-        sellerTag: sellerMember.user.tag,
-        buyerId: buyer.id,
-        buyerTag: buyer.user.tag,
-        productName,
-        amountCents,
-        paymentMethod,
-        ticketChannelId: channel.id,
-        recordedById: interaction.user.id,
-        recordedByTag: interaction.user.tag
-    });
+    let result;
+
+    try {
+        result = database.logSale({
+            guildId: interaction.guild.id,
+            sellerId: sellerMember.id,
+            sellerTag: sellerMember.user.tag,
+            buyerId: buyer.id,
+            buyerTag: buyer.user.tag,
+            productName,
+            amountCents,
+            paymentMethod,
+            ticketChannelId: channel.id,
+            recordedById: interaction.user.id,
+            recordedByTag: interaction.user.tag,
+            productId: productId ? Number(productId) : null
+        });
+    } catch (error) {
+        console.error('Sale recording failed:', error);
+
+        return interaction.editReply({
+            content: error.message?.toLowerCase().includes('stock')
+                ? 'This product is out of stock. The sale was not recorded and no stock was deducted.'
+                : 'There was a problem recording this sale. No stock was deducted.'
+        });
+    }
 
     if (result.alreadySold) {
         return interaction.editReply({
@@ -706,6 +950,20 @@ async function submitSale(interaction) {
 
     // STOP SELLER RESPONSE ESCALATION AFTER COMPLETED SALE
     sellerResponse.clearTimer(channel.id);
+
+    // REFRESH STOREFRONT AFTER DATABASE STOCK UPDATE
+    if (productId) {
+        try {
+            await storefront.refreshListing(
+                interaction.client,
+                Number(productId)
+            );
+
+            console.log(`Storefront listing #${productId} refreshed after sale.`);
+        } catch (error) {
+            console.error('Could not refresh storefront listing:', error);
+        }
+    }
 
     const amount = (amountCents / 100).toFixed(2);
 
@@ -827,7 +1085,9 @@ async function submitSale(interaction) {
     }
 
     await interaction.editReply({
-        content: `Sale #${result.saleId} recorded successfully! The public sale embed has been posted.`
+        content:
+            `Sale #${result.saleId} recorded successfully! ` +
+            'The public sale embed has been posted and the storefront stock has been updated.'
     });
 
     console.log(
@@ -851,7 +1111,7 @@ async function handleTicketButton(interaction) {
 
     const isStaff = accessRoles.some(roleId =>
         hasRole(interaction.member, roleId)
-    );
+    ) || hasManagementAccess(interaction.member);
 
     if (interaction.customId === 'cure_ticket_claim') {
         if (!isStaff) {
@@ -997,6 +1257,23 @@ function registerTicketInteractions(client) {
                 }
 
                 await createProductPurchaseTicket(interaction, productId);
+                return;
+            }
+
+            if (
+                interaction.isButton() &&
+                interaction.customId.startsWith('cure_store_inquire:')
+            ) {
+                const productId = interaction.customId.split(':')[1];
+
+                if (!/^\d+$/.test(productId || '')) {
+                    return interaction.reply({
+                        content: 'Invalid product listing.',
+                        flags: MessageFlags.Ephemeral
+                    });
+                }
+
+                await createProductInquiryTicket(interaction, productId);
                 return;
             }
 
