@@ -9,4 +9,7 @@ persistent-data/*.sqlite-shm
 persistent-data/*.sqlite-wal
 *.log
 .DS_Store
-
+*.sqlite.backup
+*.db
+*.db-shm
+*.db-wal
