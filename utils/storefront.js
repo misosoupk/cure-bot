@@ -1,4 +1,3 @@
-
 const {
     SlashCommandBuilder,
     EmbedBuilder,
@@ -25,10 +24,32 @@ const STATUS_CHOICES = [
     { name: 'Unavailable', value: 'unavailable' }
 ];
 
+const STOREFRONT_CHOICES = [
+    { name: 'Store', value: 'store' },
+    { name: 'Shop', value: 'shop' }
+];
+
+function getStorefrontChannelId(storefront) {
+    return storefront === 'shop'
+        ? config.channels.shop
+        : config.channels.store;
+}
+
+function getStorefrontName(channelId) {
+    if (channelId === config.channels.shop) return 'Shop';
+    return 'Store';
+}
+
 const storefrontCommands = [
     new SlashCommandBuilder()
         .setName('sell')
-        .setDescription('Create a product listing in the Cure Leaks store.')
+        .setDescription('Create a product listing in the Cure Leaks storefront.')
+        .addStringOption(option =>
+            option.setName('storefront')
+                .setDescription('Choose where to post your listing.')
+                .setRequired(true)
+                .addChoices(...STOREFRONT_CHOICES)
+        )
         .addStringOption(option =>
             option.setName('name')
                 .setDescription('Product name.')
@@ -140,11 +161,23 @@ const storefrontCommands = [
 
     new SlashCommandBuilder()
         .setName('listings')
-        .setDescription('View products currently listed in the store.'),
+        .setDescription('View products listed in a Cure Leaks storefront.')
+        .addStringOption(option =>
+            option.setName('storefront')
+                .setDescription('Choose which storefront to view.')
+                .setRequired(false)
+                .addChoices(...STOREFRONT_CHOICES)
+        ),
 
     new SlashCommandBuilder()
         .setName('stock')
-        .setDescription('View your own product listings and stock statuses.'),
+        .setDescription('View your own product listings and stock statuses.')
+        .addStringOption(option =>
+            option.setName('storefront')
+                .setDescription('Choose which storefront to view.')
+                .setRequired(false)
+                .addChoices(...STOREFRONT_CHOICES)
+        ),
 
     new SlashCommandBuilder()
         .setName('availability')
@@ -288,9 +321,7 @@ function buildListingEmbed(listing, sellerName) {
     }
 
     return embed;
-}
-
-function buildPurchaseRow(productId, availability) {
+}function buildPurchaseRow(productId, availability) {
     return new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId(`cure_store_purchase:${productId}`)
@@ -310,10 +341,11 @@ function buildPurchaseRow(productId, availability) {
 }
 
 async function publishListing(client, listing) {
-    const channel = await client.channels.fetch(config.channels.store);
+    const channelId = listing.store_channel_id || config.channels.store;
+    const channel = await client.channels.fetch(channelId);
 
     if (!channel || !channel.isTextBased()) {
-        throw new Error('The store channel could not be found.');
+        throw new Error('The selected storefront channel could not be found.');
     }
 
     const seller = await client.users.fetch(listing.seller_id);
@@ -339,7 +371,7 @@ async function publishListing(client, listing) {
             await oldMessage.edit(payload);
             return oldMessage;
         } catch {
-            // If the old store message was deleted, create a replacement.
+            // If the old listing message was deleted, create a replacement.
         }
     }
 
@@ -378,6 +410,16 @@ async function handleSell(interaction, client) {
         });
     }
 
+    const storefront = interaction.options.getString('storefront');
+    const channelId = getStorefrontChannelId(storefront);
+
+    if (!channelId) {
+        return interaction.reply({
+            content: 'That storefront channel is not configured.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
+
     let media;
 
     try {
@@ -402,7 +444,8 @@ async function handleSell(interaction, client) {
         description,
         priceCents: Math.round(price * 100),
         availability,
-        media
+        media,
+        storeChannelId: channelId
     });
 
     const listing = database.getListing(productId);
@@ -410,7 +453,7 @@ async function handleSell(interaction, client) {
     await publishListing(client, listing);
 
     return interaction.reply({
-        content: `Your listing **${name}** has been posted in <#${config.channels.store}>.\nListing ID: **${productId}**`,
+        content: `Your listing **${name}** has been posted in <#${channelId}>.\nStorefront: **${storefront === 'shop' ? 'Shop' : 'Store'}**\nListing ID: **${productId}**`,
         flags: MessageFlags.Ephemeral
     });
 }
@@ -562,25 +605,28 @@ async function handleAvailability(interaction, client) {
         content: `Listing **#${productId}** is now marked as **${availability}**.`,
         flags: MessageFlags.Ephemeral
     });
-}
+}async function handleListings(interaction, client, ownOnly = false) {
+    const storefront = interaction.options.getString('storefront');
+    const channelId = storefront
+        ? getStorefrontChannelId(storefront)
+        : null;
 
-async function handleListings(interaction, client, ownOnly = false) {
     let listings = ownOnly
-        ? database.getSellerListings(interaction.user.id)
-        : database.getAllListings(interaction.guildId);
+        ? database.getSellerListings(interaction.user.id, channelId)
+        : database.getAllListings(interaction.guildId, channelId);
 
     if (!listings.length) {
         return interaction.reply({
             content: ownOnly
-                ? 'You do not have any product listings yet.'
-                : 'There are no product listings in the store yet.',
+                ? 'You do not have any product listings in that storefront yet.'
+                : 'There are no product listings in that storefront yet.',
             flags: MessageFlags.Ephemeral
         });
     }
 
     const embeds = listings.slice(0, 10).map(listing =>
         new EmbedBuilder()
-            .setColor('#FF1493')
+            .setColor('#FF1495')
             .setTitle(`⚡ ${listing.name}`)
             .setDescription(listing.description || 'No description provided.')
             .addFields(
@@ -597,6 +643,11 @@ async function handleListings(interaction, client, ownOnly = false) {
                 {
                     name: 'Availability',
                     value: statusLabel(listing.availability),
+                    inline: true
+                },
+                {
+                    name: 'Storefront',
+                    value: getStorefrontName(listing.store_channel_id),
                     inline: true
                 }
             )

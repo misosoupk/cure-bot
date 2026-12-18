@@ -1,4 +1,3 @@
-
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
@@ -117,6 +116,8 @@ function ensureColumn(table, column, definition) {
 ensureColumn('sales', 'ticket_channel_id', 'TEXT');
 ensureColumn('sales', 'recorded_by_id', 'TEXT');
 ensureColumn('sales', 'recorded_by_tag', 'TEXT');
+ensureColumn('products', 'store_channel_id', 'TEXT');
+ensureColumn('products', 'store_message_id', 'TEXT');
 
 // STAFF ACTIVITY
 const insertAction = db.prepare(`
@@ -238,7 +239,6 @@ function getSellerStats(sellerId) {
     `).get(sellerId);
 }
 
-// SELLER HISTORY
 function getSellerSales(sellerId) {
     return db.prepare(`
         SELECT *
@@ -248,7 +248,6 @@ function getSellerSales(sellerId) {
     `).all(sellerId);
 }
 
-// SALES LEADERBOARD
 function getSalesLeaderboard() {
     return db.prepare(`
         SELECT
@@ -262,9 +261,7 @@ function getSalesLeaderboard() {
         GROUP BY seller_id, seller_tag
         ORDER BY gross_sales_cents DESC
     `).all();
-}
-
-// ==========================================
+}// ==========================================
 // PRODUCT STOREFRONT
 // ==========================================
 
@@ -285,9 +282,9 @@ function createListing(data) {
         INSERT INTO products (
             guild_id, seller_id, seller_tag,
             name, description, price_cents,
-            availability, media_json
+            availability, media_json, store_channel_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         data.guildId,
         data.sellerId,
@@ -296,7 +293,8 @@ function createListing(data) {
         data.description || '',
         data.priceCents,
         data.availability || 'available',
-        JSON.stringify(data.media || [])
+        JSON.stringify(data.media || []),
+        data.storeChannelId || config.channels.store
     );
 
     return Number(result.lastInsertRowid);
@@ -315,23 +313,39 @@ function getListing(productId) {
     };
 }
 
-function getSellerListings(sellerId) {
-    return db.prepare(`
-        SELECT * FROM products
-        WHERE seller_id = ?
-        ORDER BY id DESC
-    `).all(sellerId).map(product => ({
+function getSellerListings(sellerId, storeChannelId = null) {
+    const query = storeChannelId
+        ? db.prepare(`
+            SELECT * FROM products
+            WHERE seller_id = ? AND store_channel_id = ?
+            ORDER BY id DESC
+        `).all(sellerId, storeChannelId)
+        : db.prepare(`
+            SELECT * FROM products
+            WHERE seller_id = ?
+            ORDER BY id DESC
+        `).all(sellerId);
+
+    return query.map(product => ({
         ...product,
         media: JSON.parse(product.media_json || '[]')
     }));
 }
 
-function getAllListings(guildId) {
-    return db.prepare(`
-        SELECT * FROM products
-        WHERE guild_id = ?
-        ORDER BY id DESC
-    `).all(guildId).map(product => ({
+function getAllListings(guildId, storeChannelId = null) {
+    const query = storeChannelId
+        ? db.prepare(`
+            SELECT * FROM products
+            WHERE guild_id = ? AND store_channel_id = ?
+            ORDER BY id DESC
+        `).all(guildId, storeChannelId)
+        : db.prepare(`
+            SELECT * FROM products
+            WHERE guild_id = ?
+            ORDER BY id DESC
+        `).all(guildId);
+
+    return query.map(product => ({
         ...product,
         media: JSON.parse(product.media_json || '[]')
     }));
@@ -445,9 +459,7 @@ function removeSellerPayment(guildId, sellerId, method) {
     `).run(guildId, sellerId, method);
 
     return result.changes > 0;
-}
-
-// ==========================================
+}// ==========================================
 // VIP SUBSCRIPTIONS
 // ==========================================
 
@@ -591,6 +603,10 @@ function getReviewStats(sellerId) {
         WHERE seller_id = ?
     `).get(sellerId);
 }
+
+// ==========================================
+// EXPORTS
+// ==========================================
 
 module.exports = {
     db,
