@@ -64,6 +64,16 @@ function setHandoff(channel, reason, userId = null) {
     `).run(channel.id, channel.guild.id, reason, userId);
 }
 
+// LIVE ACTIVITY: Number of tickets AI is currently processing.
+function getProcessingCount() {
+    return processingChannels.size;
+}
+
+// LIVE ACTIVITY: Check whether a ticket has been handed to staff.
+function hasHandoff(channelId) {
+    return Boolean(getHandoff(channelId));
+}
+
 const SYSTEM_PROMPT = `
 You are the official AI customer support assistant for Cure Leaks.
 
@@ -526,5 +536,7 @@ module.exports = {
     handleMessage,
     alertStaff,
     resetChannel,
-    isTicket
+    isTicket,
+    getProcessingCount,
+    hasHandoff
 };

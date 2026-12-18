@@ -103,8 +103,14 @@ async function handleMessage(message) {
     }
 }
 
+// LIVE ACTIVITY: Number of sellers currently awaiting a response.
+function getActiveCount() {
+    return timers.size;
+}
+
 module.exports = {
     startTimer,
     handleMessage,
-    clearTimer
+    clearTimer,
+    getActiveCount
 };

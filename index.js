@@ -1,4 +1,4 @@
-
+﻿
 require('dotenv').config();
 
 const {
@@ -21,6 +21,7 @@ const payments = require('./utils/payments');
 const database = require('./database/database');
 const ai = require('./utils/ai');
 const sellerResponse = require('./utils/seller-response');
+const activity = require('./utils/activity');
 
 const fs = require('fs');
 const path = require('path');
@@ -453,6 +454,9 @@ client.once(Events.ClientReady, async (readyClient) => {
 
         // AUTOMATIC TICKET SETUP
         await ticketSystem.setupTickets(client);
+
+        // LIVE DISCORD ACTIVITY
+        activity.startActivity(client, ai, sellerResponse);
 
         // VIP SUBSCRIPTION PANEL
         await vip.publishVipPanel(client);
